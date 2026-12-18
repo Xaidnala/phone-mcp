@@ -30,6 +30,9 @@ class McpServer(port: Int, private val secret: String) : NanoHTTPD("127.0.0.1", 
         }
     }
 
+    // NanoHTTPD gzips JSON by default (chunked + gzip); send plain fixed-length answers instead.
+    override fun useGzipWhenAccepted(r: Response?): Boolean = false
+
     private fun text(status: Response.Status, body: String): Response =
         newFixedLengthResponse(status, "text/plain; charset=utf-8", body)
 
