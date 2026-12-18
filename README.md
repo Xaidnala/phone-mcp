@@ -40,6 +40,21 @@ Log tools: `start_run`, `log_note` (note / issue / improvement / summary), `past
 - Each run also has a **Stats** button in its log.
 - Claude gets the run's statistics back when it writes `log_note kind=summary`, and can call `run_stats` for one run or for totals.
 
+## Recommended improvements
+
+After every run the app works out recommended improvements from the run's log and statistics: how it ended (stopped, no summary), failed actions and which tool failed most, taps or swipes cancelled by the system, the same spot tapped many times in a row (a stuck screen), many Back presses, time lost in waits or long pauses, too many screenshots, a run much slower or faster than usual for the same task, the issues and improvement notes Claude logged, and a newer app version on GitHub.
+
+- They are saved with the run's statistics and shown under **Statistics**, on each run in **run logs**, and under **Stats & tips** in a run.
+- You get a phone notification with the result and the recommendations once per run. Tap it to open the run.
+- Claude gets them back when it writes its summary and passes them on in its report.
+
+## Updates
+
+- **App updates** on the main screen shows the installed version. **Check for updates** reads the latest release of this GitHub repository. When there is a newer one, **Update now** downloads the APK and hands it to Android's installer. You confirm on the system screen.
+- The first time, Android asks you to allow **Install unknown apps** for Phone MCP.
+- The app checks by itself every 6 hours while it is open; switch this off with **Automatic update check**.
+- If the server was running, it starts again by itself after the update.
+
 ## Run logs and the Stop button
 
 - Every tool call is saved on the phone, grouped into runs: time, arguments, result, errors and the screenshot it took. The last 40 runs are kept.

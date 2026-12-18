@@ -174,6 +174,19 @@ class StatsActivity : SecureActivity() {
         ov.addView(txt("Issues noted: ${a.optInt("issues")} · Improvements noted: ${a.optInt("improvements")}", 13f, "#D0D6DC"))
         body.addView(ov)
 
+        // Recommendations from the latest finished run
+        val latest = runs.firstOrNull { it.optString("outcome") != "running" }
+        if (latest != null) {
+            val recs = RunStats.recommendations(latest.optString("id"))
+            if (recs.isNotEmpty()) {
+                val c = card("Recommended improvements — last run")
+                c.addView(txt((latest.optString("name").ifEmpty { "(unnamed)" }) + " · " +
+                    SimpleDateFormat("EEE MMM d, HH:mm", Locale.US).format(Date(latest.optLong("started"))), 12f, "#AAB4BE"))
+                for (r in recs) c.addView(txt("• $r", 13f, "#FDCB6E").apply { setPadding(0, dp(4), 0, 0) })
+                body.addView(c)
+            }
+        }
+
         // Per day
         val perDay = a.optJSONArray("per_day")
         if (perDay != null && perDay.length() > 0) {
@@ -235,6 +248,10 @@ class StatsActivity : SecureActivity() {
                 "${r.optInt("issues")} issues · ${r.optInt("improvements")} improvements", 12f,
                 when (outcome) { "completed" -> "#9FD5A8"; "running" -> "#74B9FF"; else -> "#FF9F7F" }))
             val id = r.optString("id")
+            val recArr = r.optJSONArray("recommendations")
+            if (recArr != null && recArr.length() > 0) {
+                box.addView(txt("💡 " + recArr.optString(0).take(160), 12f, "#FDCB6E"))
+            }
             if (RunLog.dir(id) != null) {
                 box.setOnClickListener { startActivity(Intent(this, RunActivity::class.java).putExtra("id", id)) }
             }

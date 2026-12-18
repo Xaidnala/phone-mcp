@@ -36,6 +36,11 @@ class MainActivity : SecureActivity() {
     private lateinit var floatBtn: Button
     private lateinit var accountView: TextView
     private lateinit var statsView: TextView
+    private lateinit var updateView: TextView
+    private lateinit var installBtn: Button
+    private lateinit var autoBtn: Button
+    private var latest: Updater.Release? = null
+    private var updating = false
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() { refresh(); handler.postDelayed(this, 2000) }
@@ -86,6 +91,23 @@ class MainActivity : SecureActivity() {
         col.addView(button("Open statistics (per run, per day, per task, per tool)") {
             startActivity(Intent(this, StatsActivity::class.java))
         })
+
+        col.addView(label("App updates", 17f, true))
+        updateView = label("Installed version ${Updater.installedVersion(this)}", 13f).apply { setTextColor(Color.LTGRAY) }
+        col.addView(updateView)
+        val updRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        updRow.addView(button("Check for updates") { checkForUpdate(manual = true) })
+        installBtn = button("Update now") { startUpdate() }.apply { visibility = View.GONE }
+        updRow.addView(installBtn)
+        col.addView(updRow)
+        autoBtn = button("") {
+            Updater.setAutoCheck(this, !Updater.autoCheck(this))
+            refresh()
+        }
+        col.addView(autoBtn)
+        col.addView(label("Updates come from the releases of github.com/${Updater.REPO}. Android asks you to confirm the install; " +
+            "the first time, allow \"Install unknown apps\" for Phone MCP. A running server starts again by itself after the update.", 12f)
+            .apply { setTextColor(Color.LTGRAY) })
 
         col.addView(label("Claude control & logs", 17f, true))
         controlState = label("")
@@ -248,6 +270,13 @@ class MainActivity : SecureActivity() {
         stopBtn.text = if (Control.stopped) "▶ Resume Claude" else "■ Stop Claude now"
         floatBtn.text = if (AppSettings.floatingButton(this)) "Hide floating Stop button" else "Show floating Stop button"
 
+        autoBtn.text = if (Updater.autoCheck(this)) "Automatic update check: on (every 6 h)" else "Automatic update check: off"
+        if (unlocked() && !updating && latest == null && Updater.autoCheckDue(this) &&
+            System.currentTimeMillis() - autoTriedAt > 10 * 60_000) {
+            autoTriedAt = System.currentTimeMillis()
+            checkForUpdate(manual = false)
+        }
+
         accountView.text = "Signed in as ${Auth.user ?: "-"}. Locks after ${Auth.AUTO_LOCK_MS / 60000} minutes away."
         if (System.currentTimeMillis() - statsAt > 30_000) {
             statsAt = System.currentTimeMillis()
@@ -265,4 +294,56 @@ class MainActivity : SecureActivity() {
     }
 
     private var statsAt = 0L
+    private var autoTriedAt = 0L
+
+    private fun checkForUpdate(manual: Boolean) {
+        if (updating) return
+        updating = true
+        if (manual) updateView.text = "Checking GitHub…"
+        Thread {
+            val cur = Updater.installedVersion(this)
+            var text = ""
+            var rel: Updater.Release? = null
+            try {
+                val r = Updater.fetchLatest(this)
+                if (Updater.isNewer(r.version, cur)) {
+                    rel = r
+                    text = "⬆ Update available: ${r.version} (released ${r.published}). You have $cur." +
+                        (if (r.notes.isNotBlank()) "\n" + r.notes.take(400) else "")
+                } else {
+                    text = "✅ Up to date: $cur (latest on GitHub: ${r.version})."
+                }
+            } catch (e: Exception) {
+                text = "Installed $cur. Could not check GitHub: ${e.message}"
+            }
+            runOnUiThread {
+                updating = false
+                latest = rel
+                updateView.text = text
+                installBtn.visibility = if (rel != null) View.VISIBLE else View.GONE
+                if (manual && rel == null) Toast.makeText(this, "No newer version", Toast.LENGTH_SHORT).show()
+            }
+        }.start()
+    }
+
+    private fun startUpdate() {
+        val rel = latest ?: return
+        if (updating) return
+        if (!Updater.ensureInstallAllowed(this)) {
+            Toast.makeText(this, "Allow \"Install unknown apps\" for Phone MCP, then tap Update now again.", Toast.LENGTH_LONG).show()
+            return
+        }
+        updating = true
+        installBtn.isEnabled = false
+        Thread {
+            try {
+                val apk = Updater.download(this, rel) { p -> runOnUiThread { updateView.text = "Downloading ${rel.version}… $p%" } }
+                runOnUiThread { updateView.text = "Installing ${rel.version}… confirm on the next screen." }
+                Updater.install(this, apk)
+            } catch (e: Exception) {
+                runOnUiThread { updateView.text = "Update failed: ${e.message}" }
+            }
+            runOnUiThread { updating = false; installBtn.isEnabled = true }
+        }.start()
+    }
 }

@@ -124,8 +124,10 @@ class LogsActivity : SecureActivity() {
             val sum = r.summary
             c.addView(text(if (sum.isNullOrBlank()) "No summary yet" else sum.take(220), 13f, "#D0D6DC")
                 .apply { setPadding(0, dp(4), 0, 0) })
-            if (RunLog.dir(r.id)?.let { java.io.File(it, "stats.json").exists() } == true) {
-                c.addView(text("📊 Statistics saved", 12f, "#74B9FF").apply { setPadding(0, dp(4), 0, 0) })
+            val recs = RunStats.recommendations(r.id)
+            if (recs.isNotEmpty()) {
+                c.addView(text("💡 ${recs.size} recommendation" + (if (recs.size > 1) "s" else "") + ": " + recs.first().take(160),
+                    12f, "#FDCB6E").apply { setPadding(0, dp(4), 0, 0) })
             }
             c.setOnClickListener {
                 startActivity(Intent(this, RunActivity::class.java).putExtra("id", r.id))
@@ -169,7 +171,7 @@ class RunActivity : SecureActivity() {
             filterButtons[key] = b
             row.addView(b)
         }
-        row.addView(btn("Stats") { showStats() })
+        row.addView(btn("Stats & tips") { showStats() })
         row.addView(btn("Export zip") { export() })
         row.addView(btn("Delete") {
             AlertDialog.Builder(this).setMessage("Delete this run?")
@@ -223,9 +225,13 @@ class RunActivity : SecureActivity() {
 
     private fun showStats() {
         Thread {
-            val s = try { RunStats.runText(RunStats.compute(runId)) } catch (e: Exception) { "Could not compute: ${e.message}" }
+            val s = try {
+                val saved = RunLog.dir(runId)?.let { java.io.File(it, "stats.json") }?.takeIf { it.exists() }
+                val st = saved?.let { JSONObject(it.readText()) }?.takeIf { runId != RunLog.currentRunId() } ?: RunStats.compute(runId)
+                RunStats.runText(st)
+            } catch (e: Exception) { "Could not compute: ${e.message}" }
             runOnUiThread {
-                AlertDialog.Builder(this).setTitle("Run statistics").setMessage(s).setPositiveButton("OK", null).show()
+                AlertDialog.Builder(this).setTitle("Statistics and recommendations").setMessage(s).setPositiveButton("OK", null).show()
             }
         }.start()
     }

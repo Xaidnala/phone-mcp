@@ -106,7 +106,7 @@ object McpHandler {
         "Pass screenshot_after=true on actions to see the result in the same call. " +
         "Every call is logged on the phone with its screenshots. For a task: call start_run first, and past_runs to read " +
         "lessons from earlier runs; use log_note (kind issue or improvement) when something goes wrong or could be done " +
-        "better next time; finish with log_note kind=summary (its answer has the run's detailed statistics; run_stats shows totals across runs). If a tool answers STOPPED, the owner pressed the Stop " +
+        "better next time; finish with log_note kind=summary (its answer has the run's detailed statistics and recommended improvements: pass those recommendations on in your report; run_stats shows totals across runs). If a tool answers STOPPED, the owner pressed the Stop " +
         "button on the phone: stop immediately, do not retry, and report."
 
     fun methodOf(raw: String): String =
@@ -438,7 +438,8 @@ object Tools {
                         RunStats.saveRun(runId)
                         val stats = RunLog.dir(runId)?.let { java.io.File(it, "stats.json") }
                             ?.takeIf { it.exists() }?.let { JSONObject(it.readText()) } ?: RunStats.compute(runId)
-                        result(textContent("Saved (summary) in run $runId. Statistics saved for this run:\n" + RunStats.runText(stats)))
+                        result(textContent("Saved (summary) in run $runId. Statistics and recommended improvements saved for this run " +
+                            "(the owner also gets them as a phone notification). Include the recommendations in your report:\n" + RunStats.runText(stats)))
                     } else {
                         result(textContent("Saved ($kind) in run $runId."))
                     }
@@ -452,7 +453,10 @@ object Tools {
                                 ?: return result(textContent("Unknown run_id. Use past_runs to list runs."), isError = true)
                             result(textContent(RunStats.runText(h) + "\n(Logs and screenshots of this run were pruned; statistics kept.)"))
                         } else {
-                            result(textContent(RunStats.runText(RunStats.compute(runId))))
+                            val saved = RunLog.dir(runId)?.let { java.io.File(it, "stats.json") }?.takeIf { it.exists() }
+                            val st = saved?.let { JSONObject(it.readText()) }
+                                ?.takeIf { runId != RunLog.currentRunId() } ?: RunStats.compute(runId)
+                            result(textContent(RunStats.runText(st)))
                         }
                     } else {
                         result(textContent(RunStats.aggregateText(RunStats.aggregate(a.optInt("days", 0).coerceAtLeast(0)))))

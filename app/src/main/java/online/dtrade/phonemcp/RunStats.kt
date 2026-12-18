@@ -22,8 +22,11 @@ import java.util.Locale
 object RunStats {
     private const val HISTORY_MAX = 2000
     @Volatile private var dir: File? = null
+    @Volatile private var appCtx: Context? = null
+    private const val CHANNEL = "runs"
 
     fun init(ctx: Context) {
+        if (appCtx == null) appCtx = ctx.applicationContext
         if (dir == null) dir = File(ctx.applicationContext.filesDir, "stats").apply { mkdirs() }
     }
 
@@ -100,19 +103,71 @@ object RunStats {
     fun saveRun(id: String) {
         if (!RunLog.isValidId(id)) return
         try {
-            if (RunLog.entries(id).isEmpty()) return
+            val entries = RunLog.entries(id)
+            if (entries.isEmpty()) return
             val s = compute(id)
-            RunLog.dir(id)?.let { File(it, "stats.json").writeText(s.toString(2)) }
             val h = history()
-            h.put(id, s.apply { remove("last_errors"); remove("summary") })
+            val before = h.optJSONObject(id)
+            val previous = h.keys().asSequence().filter { it < id }.sortedDescending()
+                .mapNotNull { h.optJSONObject(it) }.filter { it.optString("name") == s.optString("name") }.take(20).toList()
+            val recs = Advisor.recommend(s, entries, previous, appCtx?.let { Updater.updateNote(it) })
+            s.put("recommendations", JSONArray(recs))
+            val finished = s.optString("outcome") != "running"
+            val notify = finished && before?.optBoolean("notified") != true
+            s.put("notified", before?.optBoolean("notified") == true || notify)
+            RunLog.dir(id)?.let { File(it, "stats.json").writeText(s.toString(2)) }
+            h.put(id, JSONObject(s.toString()).apply {
+                remove("last_errors"); remove("summary")
+                put("recommendations", JSONArray(recs.take(5).map { it.take(200) }))
+            })
             if (h.length() > HISTORY_MAX) {
                 val keys = h.keys().asSequence().toList().sorted()
                 keys.take(h.length() - HISTORY_MAX).forEach { h.remove(it) }
             }
             historyFile()?.writeText(h.toString())
+            if (notify) notifyRun(s, recs)
         } catch (e: Exception) {
             ActivityLog.add("Stats error: ${e.message}")
         }
+    }
+
+    /** Phone notification with the run's result and recommended improvements. */
+    private fun notifyRun(s: JSONObject, recs: List<String>) {
+        val ctx = appCtx ?: return
+        try {
+            val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
+            if (nm.getNotificationChannel(CHANNEL) == null) {
+                nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, "Run reports",
+                    android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            }
+            val id = s.optString("id")
+            val open = android.app.PendingIntent.getActivity(ctx, id.hashCode(),
+                android.content.Intent(ctx, RunActivity::class.java).putExtra("id", id)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+            val title = (s.optString("name").ifEmpty { "Claude run" }) + " — " + s.optString("outcome")
+            val head = "${dur(s.optLong("duration_ms"))} · ${s.optInt("actions")} actions · ${s.optInt("action_errors")} errors"
+            val body = head + "\n\nRecommended:\n" + recs.take(6).joinToString("\n") { "• $it" }
+            nm.notify(id.hashCode(), android.app.Notification.Builder(ctx, CHANNEL)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(title)
+                .setContentText(recs.firstOrNull() ?: head)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(body))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build())
+        } catch (e: Exception) {
+            ActivityLog.add("Report notification failed: ${e.message}")
+        }
+    }
+
+    /** Saved recommendations of a run (from its stats.json or the history). */
+    fun recommendations(id: String): List<String> {
+        val f = RunLog.dir(id)?.let { File(it, "stats.json") }
+        val j = try { f?.takeIf { it.exists() }?.let { JSONObject(it.readText()) } } catch (_: Exception) { null }
+            ?: history().optJSONObject(id) ?: return emptyList()
+        val a = j.optJSONArray("recommendations") ?: return emptyList()
+        return (0 until a.length()).map { a.optString(it) }
     }
 
     private fun history(): JSONObject = try {
@@ -236,6 +291,11 @@ object RunStats {
                     " avg ${t.optLong("avg_ms")}ms"
             })
             sb.append('\n')
+        }
+        val rec = s.optJSONArray("recommendations")
+        if (rec != null && rec.length() > 0) {
+            sb.append("Recommended improvements:\n")
+            for (i in 0 until rec.length()) sb.append("  • ").append(rec.optString(i)).append('\n')
         }
         val le = s.optJSONArray("last_errors")
         if (le != null && le.length() > 0) {
