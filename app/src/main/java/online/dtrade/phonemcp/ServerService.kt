@@ -36,6 +36,16 @@ object AppSettings {
         prefs(ctx).edit().putString("relay_url", url.trim()).putString("relay_key", key.trim()).apply()
     }
     fun relayMode(ctx: Context) = relayUrl(ctx).isNotEmpty() && relayKey(ctx).isNotEmpty()
+
+    fun floatingButton(ctx: Context) = prefs(ctx).getBoolean("floating_button", true)
+    fun setFloatingButton(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean("floating_button", on).apply()
+    }
+    fun floatX(ctx: Context) = prefs(ctx).getInt("float_x", 0)
+    fun floatY(ctx: Context, default: Int) = prefs(ctx).getInt("float_y", default)
+    fun setFloatPos(ctx: Context, x: Int, y: Int) {
+        prefs(ctx).edit().putInt("float_x", x).putInt("float_y", y).apply()
+    }
 }
 
 class ServerService : Service() {
@@ -76,6 +86,7 @@ class ServerService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        RunLog.init(this)
         startForeground(1, notification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!running) {
             running = true

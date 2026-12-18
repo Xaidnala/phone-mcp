@@ -32,6 +32,16 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".LogsActivity"
+            android:exported="false"
+            android:label="Claude run logs" />
+
+        <activity
+            android:name=".RunActivity"
+            android:exported="false"
+            android:label="Run" />
+
         <service
             android:name=".ServerService"
             android:exported="false"

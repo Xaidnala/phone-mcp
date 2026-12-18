@@ -38,20 +38,37 @@ class PhoneAccessibilityService : AccessibilityService() {
     private val shotExecutor = Executors.newSingleThreadExecutor()
     private var lastShotAt = 0L
 
+    private var floating: FloatingStop? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        RunLog.init(this)
+        floating = FloatingStop(this).also { if (AppSettings.floatingButton(this)) it.show() }
+    }
+
+    /** Shows or hides the floating Stop button (setting from the app). */
+    fun setFloatingButton(on: Boolean) {
+        AppSettings.setFloatingButton(this, on)
+        if (on) floating?.show() else floating?.remove()
+    }
+
+    private fun <T> overlayHidden(block: () -> T): T {
+        val f = floating
+        return if (f != null) f.hiddenWhile(block) else block()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
     override fun onDestroy() {
+        floating?.remove()
         instance = null
         super.onDestroy()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        floating?.remove()
         instance = null
         return super.onUnbind(intent)
     }
@@ -90,6 +107,7 @@ class PhoneAccessibilityService : AccessibilityService() {
         var bitmap: Bitmap? = null
         var error: String? = null
 
+        overlayHidden {
         takeScreenshot(Display.DEFAULT_DISPLAY, shotExecutor, object : TakeScreenshotCallback {
             override fun onSuccess(result: ScreenshotResult) {
                 try {
@@ -110,7 +128,9 @@ class PhoneAccessibilityService : AccessibilityService() {
             }
         })
 
-        if (!latch.await(8, TimeUnit.SECONDS)) throw IllegalStateException("screenshot timed out")
+        latch.await(8, TimeUnit.SECONDS)
+        }
+        if (latch.count > 0) throw IllegalStateException("screenshot timed out")
         lastShotAt = System.currentTimeMillis()
         val full = bitmap ?: throw IllegalStateException(error ?: "screenshot failed")
 
@@ -125,7 +145,11 @@ class PhoneAccessibilityService : AccessibilityService() {
 
     // ---------- gestures ----------
 
-    private fun runGesture(g: GestureDescription, timeoutMs: Long): Boolean {
+    private fun runGesture(g: GestureDescription, timeoutMs: Long): Boolean = overlayHidden {
+        runGestureNow(g, timeoutMs)
+    }
+
+    private fun runGestureNow(g: GestureDescription, timeoutMs: Long): Boolean {
         val latch = CountDownLatch(1)
         var ok = false
         val sent = dispatchGesture(g, object : GestureResultCallback() {

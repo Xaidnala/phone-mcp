@@ -32,6 +32,9 @@ class MainActivity : Activity() {
     private lateinit var startStop: Button
     private lateinit var copyBtn: Button
     private lateinit var logView: TextView
+    private lateinit var controlState: TextView
+    private lateinit var stopBtn: Button
+    private lateinit var floatBtn: Button
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() { refresh(); handler.postDelayed(this, 2000) }
@@ -64,6 +67,24 @@ class MainActivity : Activity() {
 
         col.addView(label("Phone MCP", 26f, true))
         col.addView(label("Lets Claude see and control this phone. by Diaz", 13f).apply { setTextColor(Color.LTGRAY) })
+
+        col.addView(label("Claude control & logs", 17f, true))
+        controlState = label("")
+        col.addView(controlState)
+        stopBtn = button("") { Control.toggle(); refresh() }
+        col.addView(stopBtn)
+        col.addView(button("Open run logs (actions, screenshots, summaries)") {
+            startActivity(Intent(this, LogsActivity::class.java))
+        })
+        floatBtn = button("") {
+            val on = !AppSettings.floatingButton(this)
+            val svc = PhoneAccessibilityService.instance
+            if (svc != null) svc.setFloatingButton(on) else AppSettings.setFloatingButton(this, on)
+            refresh()
+        }
+        col.addView(floatBtn)
+        col.addView(label("Floating button: tap to stop or resume Claude, hold to open the logs, drag to move it. " +
+                "It needs control permission (step 1) to be on.", 12f).apply { setTextColor(Color.LTGRAY) })
 
         col.addView(label("1. Control permission", 17f, true))
         controlStatus = label("")
@@ -165,6 +186,7 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
 
+        RunLog.init(this)
         ActivityLog.listener = { runOnUiThread { logView.text = ActivityLog.text() } }
         ServerService.onChange = { runOnUiThread { refresh() } }
     }
@@ -198,5 +220,13 @@ class MainActivity : Activity() {
         urlView.text = url ?: "—"
         copyBtn.visibility = if (url != null) View.VISIBLE else View.GONE
         logView.text = ActivityLog.text()
+
+        controlState.text = when {
+            Control.stopped -> "■ Stopped by you — Claude's phone actions are refused until you resume."
+            Control.active() -> "● Claude is working right now"
+            else -> "Claude is idle"
+        }
+        stopBtn.text = if (Control.stopped) "▶ Resume Claude" else "■ Stop Claude now"
+        floatBtn.text = if (AppSettings.floatingButton(this)) "Hide floating Stop button" else "Show floating Stop button"
     }
 }

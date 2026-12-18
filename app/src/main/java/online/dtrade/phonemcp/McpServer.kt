@@ -103,7 +103,11 @@ object McpHandler {
         "This server controls the owner's Android phone. Take a screenshot first to see the screen. " +
         "All x/y coordinates are pixels in the screenshot image (720 px wide). " +
         "Use describe_screen for apps with normal buttons and text; games usually need screenshots. " +
-        "Pass screenshot_after=true on actions to see the result in the same call."
+        "Pass screenshot_after=true on actions to see the result in the same call. " +
+        "Every call is logged on the phone with its screenshots. For a task: call start_run first, and past_runs to read " +
+        "lessons from earlier runs; use log_note (kind issue or improvement) when something goes wrong or could be done " +
+        "better next time; finish with log_note kind=summary. If a tool answers STOPPED, the owner pressed the Stop " +
+        "button on the phone: stop immediately, do not retry, and report."
 
     fun methodOf(raw: String): String =
         Regex("\"method\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1) ?: "?"
@@ -154,7 +158,7 @@ object McpHandler {
                     val name = params.optString("name")
                     val args = params.optJSONObject("arguments") ?: JSONObject()
                     ActivityLog.add("→ $name ${args.toString().take(80)}")
-                    resultReply(id, Tools.call(name, args))
+                    resultReply(id, Tools.callLogged(name, args))
                 }
                 "resources/list" -> resultReply(id, JSONObject().put("resources", JSONArray()))
                 "prompts/list" -> resultReply(id, JSONObject().put("prompts", JSONArray()))
@@ -236,11 +240,62 @@ object Tools {
             JSONObject()))
         .put(tool("wait", "Wait before the next action (max 30000 ms).",
             JSONObject().put("ms", prop("integer", "Milliseconds to wait")), listOf("ms")))
+        .put(tool("start_run", "Start a new named run in the phone's log. Call it at the beginning of a task.",
+            JSONObject().put("name", prop("string", "Short name, e.g. 'Tiles Survive daily'"))))
+        .put(tool("log_note", "Write a note into the current run's log on the phone. kind: note, issue (something went wrong), improvement (what to do better next time), or summary (the final report of the run).",
+            JSONObject().put("text", prop("string", "The note"))
+                .put("kind", JSONObject().put("type", "string").put("enum", JSONArray(listOf("note", "issue", "improvement", "summary")))),
+            listOf("text")))
+        .put(tool("past_runs", "List recent runs from the phone's log with their summaries, issues and improvement notes. Read this at the start of a task to learn from earlier runs.",
+            JSONObject().put("count", prop("integer", "How many runs (default 5, max 20)"))))
+        .put(tool("run_log", "Read the step-by-step log of one run.",
+            JSONObject().put("run_id", prop("string", "Run id from past_runs"))
+                .put("filter", JSONObject().put("type", "string").put("enum", JSONArray(listOf("all", "errors", "notes", "screens"))))
+                .put("limit", prop("integer", "Max lines, newest last (default 150)")),
+            listOf("run_id")))
+        .put(tool("past_screenshot", "Show a screenshot saved in a run's log (entry number n from run_log).",
+            JSONObject().put("run_id", prop("string", "Run id")).put("n", prop("integer", "Entry number")),
+            listOf("run_id", "n")))
 
     private fun textContent(s: String) = JSONObject().put("type", "text").put("text", s)
 
+    /** The last screenshot taken while handling the current call, so it can be logged. */
+    private val lastImage = ThreadLocal<ByteArray?>()
+
+    /** Tools that only read or write the log; they still work while the owner has pressed Stop. */
+    private val LOG_TOOLS = setOf("start_run", "log_note", "past_runs", "run_log", "past_screenshot")
+
+    private fun textOf(r: JSONObject): String {
+        val arr = r.optJSONArray("content") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until arr.length()) {
+            val c = arr.optJSONObject(i) ?: continue
+            if (c.optString("type") == "text") sb.append(c.optString("text")).append(' ')
+        }
+        return sb.toString().trim()
+    }
+
+    /** Runs a tool, refusing phone actions while stopped, and records it in the run log. */
+    fun callLogged(name: String, args: JSONObject): JSONObject {
+        Control.lastCallAt = System.currentTimeMillis()
+        if (name in LOG_TOOLS) return call(name, args)
+        if (Control.stopped) {
+            RunLog.record("action", name, args, Control.STOPPED_MSG, true, 0, null)
+            return result(textContent(Control.STOPPED_MSG), isError = true)
+        }
+        lastImage.set(null)
+        val t0 = System.currentTimeMillis()
+        val r = call(name, args)
+        RunLog.record("action", name, args, textOf(r), r.optBoolean("isError", false),
+            System.currentTimeMillis() - t0, lastImage.get())
+        lastImage.set(null)
+        Control.lastCallAt = System.currentTimeMillis()
+        return r
+    }
+
     private fun imageContent(svc: PhoneAccessibilityService, quality: Int): JSONObject {
         val jpg = svc.screenshotJpeg(quality.coerceIn(20, 95))
+        lastImage.set(jpg)
         return JSONObject().put("type", "image").put("mimeType", "image/jpeg")
             .put("data", Base64.encodeToString(jpg, Base64.NO_WRAP))
     }
@@ -255,6 +310,45 @@ object Tools {
         Thread.sleep(args.optLong("delay_ms", 600).coerceIn(0, 10_000))
         val (w, h) = svc.imageSize()
         return result(textContent("$message Screen is ${w}x$h."), imageContent(svc, 70))
+    }
+
+    private val NOTE_KINDS = setOf("note", "summary", "issue", "improvement")
+
+    private fun hhmm(t: Long) = java.text.SimpleDateFormat("MMM d HH:mm:ss", java.util.Locale.US).format(java.util.Date(t))
+
+    private fun pastRuns(count: Int): String {
+        val runs = RunLog.runs().take(count)
+        if (runs.isEmpty()) return "No runs logged yet."
+        val sb = StringBuilder()
+        for (r in runs) {
+            sb.append("Run ${r.id}").append(if (r.name.isNotEmpty()) " \"${r.name}\"" else "")
+                .append(" — ${hhmm(r.started)}, ${r.actions} actions, ${r.errors} errors, ${r.screens} screenshots")
+                .append(if (r.stopped) ", STOPPED by owner" else "").append('\n')
+            val notes = RunLog.entries(r.id).filter { it.optString("kind") in setOf("summary", "issue", "improvement") }
+            for (e in notes.takeLast(15)) sb.append("  [${e.optString("kind")}] ${e.optString("text").take(600)}\n")
+            sb.append('\n')
+        }
+        sb.append("Use run_log(run_id) for every step, and past_screenshot(run_id, n) to look at a logged screen.")
+        return sb.toString()
+    }
+
+    private fun runLog(runId: String, filter: String, limit: Int): String {
+        val all = RunLog.entries(runId)
+        val list = when (filter) {
+            "errors" -> all.filter { it.optBoolean("error") || it.optString("kind") == "issue" }
+            "notes" -> all.filter { it.optString("kind") != "action" }
+            "screens" -> all.filter { it.has("img") }
+            else -> all
+        }
+        if (list.isEmpty()) return "Nothing logged for run $runId with filter $filter."
+        val tf = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+        return list.takeLast(limit).joinToString("\n") { e ->
+            val args = e.optJSONObject("args")?.toString()?.take(120) ?: ""
+            "#${e.optInt("n")} ${tf.format(java.util.Date(e.optLong("t")))} " +
+                (if (e.optString("kind") == "action") e.optString("tool") + " " + args else "[" + e.optString("kind") + "]") +
+                " → " + e.optString("text").take(300).replace('\n', ' ') +
+                (if (e.optBoolean("error")) "  ✗" else "") + (if (e.has("img")) "  [screenshot]" else "")
+        }
     }
 
     fun call(name: String, a: JSONObject): JSONObject {
@@ -320,8 +414,40 @@ object Tools {
                 "wake_screen" -> result(textContent(svc().wakeScreen()))
                 "wait" -> {
                     val ms = a.optLong("ms", 1000).coerceIn(0, 30_000)
-                    Thread.sleep(ms)
-                    result(textContent("Waited $ms ms."))
+                    val end = System.currentTimeMillis() + ms
+                    while (System.currentTimeMillis() < end && !Control.stopped) {
+                        Thread.sleep(minOf(250L, end - System.currentTimeMillis()).coerceAtLeast(1))
+                    }
+                    if (Control.stopped) result(textContent(Control.STOPPED_MSG), isError = true)
+                    else result(textContent("Waited $ms ms."))
+                }
+                "start_run" -> {
+                    val id = RunLog.startRun(a.optString("name").take(80).ifEmpty { null })
+                    result(textContent("Started run $id. Everything from now on is logged under it."))
+                }
+                "log_note" -> {
+                    val kind = a.optString("kind", "note").let { if (it in NOTE_KINDS) it else "note" }
+                    val text = a.optString("text").take(4000)
+                    if (text.isBlank()) return result(textContent("text is empty"), isError = true)
+                    RunLog.record(kind, kind, null, text, kind == "issue", 0, null)
+                    result(textContent("Saved ($kind) in run ${RunLog.currentRunId()}."))
+                }
+                "past_runs" -> result(textContent(pastRuns(a.optInt("count", 5).coerceIn(1, 20))))
+                "run_log" -> {
+                    val runId = a.optString("run_id")
+                    if (!RunLog.isValidId(runId)) return result(textContent("Unknown run_id. Use past_runs to list runs."), isError = true)
+                    result(textContent(runLog(runId, a.optString("filter", "all"), a.optInt("limit", 150).coerceIn(1, 500))))
+                }
+                "past_screenshot" -> {
+                    val runId = a.optString("run_id")
+                    val n = a.optInt("n", -1)
+                    val e = RunLog.entries(runId).firstOrNull { it.optInt("n") == n && it.has("img") }
+                        ?: return result(textContent("No screenshot for entry #$n in run $runId."), isError = true)
+                    val f = RunLog.file(runId, e.optString("img"))
+                        ?: return result(textContent("Screenshot file is missing."), isError = true)
+                    result(textContent("Run $runId entry #$n: ${e.optString("tool")} ${e.optJSONObject("args")}"),
+                        JSONObject().put("type", "image").put("mimeType", "image/jpeg")
+                            .put("data", Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)))
                 }
                 else -> result(textContent("Unknown tool: $name"), isError = true)
             }
