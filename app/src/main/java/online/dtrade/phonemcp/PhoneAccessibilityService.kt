@@ -173,6 +173,33 @@ class PhoneAccessibilityService : AccessibilityService() {
         return runGesture(g, d + 3000)
     }
 
+    // ---------- screen on / unlock ----------
+
+    /** Turns the screen on and swipes the lock screen away when there is no PIN/pattern. */
+    fun wakeScreen(): String {
+        val pm = getSystemService(android.os.PowerManager::class.java)
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (!pm.isInteractive) {
+            @Suppress("DEPRECATION")
+            val wl = pm.newWakeLock(
+                android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                "phonemcp:wake"
+            )
+            wl.acquire(5000)
+            Thread.sleep(800)
+        }
+        if (km.isKeyguardLocked) {
+            if (km.isDeviceSecure) {
+                return "Screen is on but the phone is locked with a PIN/pattern/fingerprint — it must be unlocked by hand."
+            }
+            val (w, h) = imageSize()
+            swipe(w / 2f, h * 0.9f, w / 2f, h * 0.3f, 300)
+            Thread.sleep(700)
+            if (km.isKeyguardLocked) return "Screen is on, but the lock screen did not go away."
+        }
+        return "Screen is on and unlocked."
+    }
+
     // ---------- buttons ----------
 
     fun pressKey(key: String): Boolean {

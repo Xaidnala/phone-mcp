@@ -232,6 +232,8 @@ object Tools {
             withAfter(JSONObject().put("package", prop("string", "Package name, e.g. com.android.chrome"))), listOf("package")))
         .put(tool("list_apps", "List installed apps with their package names.",
             JSONObject().put("filter", prop("string", "Only apps whose name or package contains this text."))))
+        .put(tool("wake_screen", "Turn the phone screen on and dismiss a non-secure lock screen. Call this first in unattended runs.",
+            JSONObject()))
         .put(tool("wait", "Wait before the next action (max 30000 ms).",
             JSONObject().put("ms", prop("integer", "Milliseconds to wait")), listOf("ms")))
 
@@ -315,6 +317,7 @@ object Tools {
                     }
                     result(textContent(apps.joinToString("\n") { "${it.first} — ${it.second}" }.ifEmpty { "No apps found." }))
                 }
+                "wake_screen" -> result(textContent(svc().wakeScreen()))
                 "wait" -> {
                     val ms = a.optLong("ms", 1000).coerceIn(0, 30_000)
                     Thread.sleep(ms)
