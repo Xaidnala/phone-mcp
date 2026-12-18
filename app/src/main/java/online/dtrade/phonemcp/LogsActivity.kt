@@ -64,7 +64,7 @@ private fun duration(ms: Long): String {
 }
 
 /** List of runs, newest first. */
-class LogsActivity : Activity() {
+class LogsActivity : SecureActivity() {
 
     private lateinit var list: LinearLayout
     private lateinit var controlBtn: Button
@@ -81,6 +81,7 @@ class LogsActivity : Activity() {
         col.addView(text("Every action Claude takes on this phone, with screenshots. Tap a run to see it.", 13f, "#AAB4BE"))
         controlBtn = btn("") { Control.toggle(); render() }
         col.addView(controlBtn)
+        col.addView(btn("Statistics (all runs)") { startActivity(Intent(this, StatsActivity::class.java)) })
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(list)
         col.addView(btn("Delete all logs") {
@@ -95,7 +96,7 @@ class LogsActivity : Activity() {
         super.onResume()
         RunLog.listeners.add(onChange)
         Control.listeners.add(onChange)
-        render()
+        if (unlocked()) render()
     }
 
     override fun onPause() {
@@ -123,6 +124,9 @@ class LogsActivity : Activity() {
             val sum = r.summary
             c.addView(text(if (sum.isNullOrBlank()) "No summary yet" else sum.take(220), 13f, "#D0D6DC")
                 .apply { setPadding(0, dp(4), 0, 0) })
+            if (RunLog.dir(r.id)?.let { java.io.File(it, "stats.json").exists() } == true) {
+                c.addView(text("📊 Statistics saved", 12f, "#74B9FF").apply { setPadding(0, dp(4), 0, 0) })
+            }
             c.setOnClickListener {
                 startActivity(Intent(this, RunActivity::class.java).putExtra("id", r.id))
             }
@@ -132,7 +136,7 @@ class LogsActivity : Activity() {
 }
 
 /** One run: every step with its screenshot, filters, and export. */
-class RunActivity : Activity() {
+class RunActivity : SecureActivity() {
 
     private lateinit var runId: String
     private lateinit var header: TextView
@@ -165,6 +169,7 @@ class RunActivity : Activity() {
             filterButtons[key] = b
             row.addView(b)
         }
+        row.addView(btn("Stats") { showStats() })
         row.addView(btn("Export zip") { export() })
         row.addView(btn("Delete") {
             AlertDialog.Builder(this).setMessage("Delete this run?")
@@ -214,6 +219,15 @@ class RunActivity : Activity() {
         })
         filterButtons.forEach { (k, b) -> b.alpha = if (k == filter) 1f else 0.55f }
         adapter.notifyDataSetChanged()
+    }
+
+    private fun showStats() {
+        Thread {
+            val s = try { RunStats.runText(RunStats.compute(runId)) } catch (e: Exception) { "Could not compute: ${e.message}" }
+            runOnUiThread {
+                AlertDialog.Builder(this).setTitle("Run statistics").setMessage(s).setPositiveButton("OK", null).show()
+            }
+        }.start()
     }
 
     private fun export() {

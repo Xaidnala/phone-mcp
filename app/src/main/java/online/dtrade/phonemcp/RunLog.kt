@@ -44,6 +44,19 @@ object RunLog {
 
     fun init(ctx: Context) {
         if (root == null) root = File(ctx.applicationContext.filesDir, "runs").apply { mkdirs() }
+        RunStats.init(ctx)
+    }
+
+    /** The folder of a run, or null if it does not exist. */
+    fun dir(id: String): File? {
+        if (!isValidId(id)) return null
+        return File(rootDir(), id).takeIf { it.isDirectory }
+    }
+
+    /** Saves a run's statistics in the background (never while holding the log lock). */
+    fun saveStatsLater(id: String?) {
+        if (id == null) return
+        Thread { RunStats.saveRun(id) }.start()
     }
 
     fun isValidId(id: String) = ID_RE.matches(id)
@@ -54,6 +67,7 @@ object RunLog {
 
     @Synchronized
     fun startRun(name: String?): String {
+        saveStatsLater(current?.name) // the previous run has ended
         val base = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         var id = base
         var n = 1
@@ -175,7 +189,11 @@ object RunLog {
             .filter { it.isDirectory }
             .sortedByDescending { it.name }
             .drop(KEEP_RUNS)
-            .forEach { it.deleteRecursively() }
+            .forEach {
+                // Keep its numbers in the statistics history before the logs and screenshots go.
+                if (!File(it, "stats.json").exists()) RunStats.saveRun(it.name)
+                it.deleteRecursively()
+            }
     }
 
     /** Writes the run (log + screenshots) as a zip into the phone's Downloads folder. */
@@ -226,6 +244,7 @@ object Control {
         if (RunLog.hasOpenRun()) {
             RunLog.record("stop", if (v) "stopped" else "resumed", null,
                 if (v) "Owner pressed Stop" else "Owner pressed Resume", false, 0, null)
+            if (v) RunLog.saveStatsLater(RunLog.currentRunId())
         }
         listeners.forEach { try { it() } catch (_: Exception) {} }
     }

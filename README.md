@@ -22,7 +22,23 @@ The tunnel address changes every time the server restarts. After a restart, upda
 
 `screenshot`, `describe_screen`, `tap`, `double_tap`, `long_press`, `swipe`, `type_text`, `press_key`, `open_app`, `list_apps`, `wake_screen`, `wait`.
 
-Log tools: `start_run`, `log_note` (note / issue / improvement / summary), `past_runs`, `run_log`, `past_screenshot`.
+Log tools: `start_run`, `log_note` (note / issue / improvement / summary), `past_runs`, `run_log`, `past_screenshot`, `run_stats`.
+
+## Login
+
+- The app opens on a **Sign in** page. On first start it creates the user **admin** with the password **1234**. Change it under **Account → Change password**.
+- Passwords are stored as salted PBKDF2-SHA256 hashes, never in plain text.
+- The app locks itself after 5 minutes away, and after 5 wrong passwords it waits 60 seconds before the next try.
+- The sign-in page is hidden from screenshots and the recent-apps preview. The floating Stop button keeps working while the app is locked.
+- **Log out** is under Account. The last sign-in attempts are listed at the bottom of **Statistics**.
+
+## Statistics
+
+- After every run (when Claude logs its summary, when you press Stop, or when the next run starts) the app saves the run's statistics: duration, outcome, actions and actions per minute, errors and error rate, screenshots, taps, swipes, time spent waiting, the longest pause, issues and improvements, the last errors, and count / errors / average and longest time for every tool.
+- They are saved in the run's folder (`stats.json`) and in a long-lived history that keeps up to 2000 runs, even after the run's logs and screenshots are pruned (the last 40 runs keep those).
+- **Statistics** in the app shows Today / 7 days / 30 days / All time: overview, time per day, each task (for example "Tiles Survive daily"), each tool, every run, and sign-in history. **Export CSV** writes one row per run to Downloads.
+- Each run also has a **Stats** button in its log.
+- Claude gets the run's statistics back when it writes `log_note kind=summary`, and can call `run_stats` for one run or for totals.
 
 ## Run logs and the Stop button
 

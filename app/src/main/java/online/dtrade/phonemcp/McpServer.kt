@@ -106,7 +106,7 @@ object McpHandler {
         "Pass screenshot_after=true on actions to see the result in the same call. " +
         "Every call is logged on the phone with its screenshots. For a task: call start_run first, and past_runs to read " +
         "lessons from earlier runs; use log_note (kind issue or improvement) when something goes wrong or could be done " +
-        "better next time; finish with log_note kind=summary. If a tool answers STOPPED, the owner pressed the Stop " +
+        "better next time; finish with log_note kind=summary (its answer has the run's detailed statistics; run_stats shows totals across runs). If a tool answers STOPPED, the owner pressed the Stop " +
         "button on the phone: stop immediately, do not retry, and report."
 
     fun methodOf(raw: String): String =
@@ -253,6 +253,9 @@ object Tools {
                 .put("filter", JSONObject().put("type", "string").put("enum", JSONArray(listOf("all", "errors", "notes", "screens"))))
                 .put("limit", prop("integer", "Max lines, newest last (default 150)")),
             listOf("run_id")))
+        .put(tool("run_stats", "Detailed statistics. With run_id: one run (duration, actions, errors, per-tool counts and timings, outcome). Without run_id: totals across runs (runs, completion, time, errors, per task, per day, per tool).",
+            JSONObject().put("run_id", prop("string", "Run id from past_runs; omit for totals"))
+                .put("days", prop("integer", "Totals for the last N days (default 0 = all time)"))))
         .put(tool("past_screenshot", "Show a screenshot saved in a run's log (entry number n from run_log).",
             JSONObject().put("run_id", prop("string", "Run id")).put("n", prop("integer", "Entry number")),
             listOf("run_id", "n")))
@@ -263,7 +266,7 @@ object Tools {
     private val lastImage = ThreadLocal<ByteArray?>()
 
     /** Tools that only read or write the log; they still work while the owner has pressed Stop. */
-    private val LOG_TOOLS = setOf("start_run", "log_note", "past_runs", "run_log", "past_screenshot")
+    private val LOG_TOOLS = setOf("start_run", "log_note", "past_runs", "run_log", "past_screenshot", "run_stats")
 
     private fun textOf(r: JSONObject): String {
         val arr = r.optJSONArray("content") ?: return ""
@@ -430,9 +433,31 @@ object Tools {
                     val text = a.optString("text").take(4000)
                     if (text.isBlank()) return result(textContent("text is empty"), isError = true)
                     RunLog.record(kind, kind, null, text, kind == "issue", 0, null)
-                    result(textContent("Saved ($kind) in run ${RunLog.currentRunId()}."))
+                    val runId = RunLog.currentRunId()
+                    if (kind == "summary" && runId != null) {
+                        RunStats.saveRun(runId)
+                        val stats = RunLog.dir(runId)?.let { java.io.File(it, "stats.json") }
+                            ?.takeIf { it.exists() }?.let { JSONObject(it.readText()) } ?: RunStats.compute(runId)
+                        result(textContent("Saved (summary) in run $runId. Statistics saved for this run:\n" + RunStats.runText(stats)))
+                    } else {
+                        result(textContent("Saved ($kind) in run $runId."))
+                    }
                 }
                 "past_runs" -> result(textContent(pastRuns(a.optInt("count", 5).coerceIn(1, 20))))
+                "run_stats" -> {
+                    val runId = a.optString("run_id")
+                    if (runId.isNotEmpty()) {
+                        if (RunLog.dir(runId) == null) {
+                            val h = RunStats.allRuns().firstOrNull { it.optString("id") == runId }
+                                ?: return result(textContent("Unknown run_id. Use past_runs to list runs."), isError = true)
+                            result(textContent(RunStats.runText(h) + "\n(Logs and screenshots of this run were pruned; statistics kept.)"))
+                        } else {
+                            result(textContent(RunStats.runText(RunStats.compute(runId))))
+                        }
+                    } else {
+                        result(textContent(RunStats.aggregateText(RunStats.aggregate(a.optInt("days", 0).coerceAtLeast(0)))))
+                    }
+                }
                 "run_log" -> {
                     val runId = a.optString("run_id")
                     if (!RunLog.isValidId(runId)) return result(textContent("Unknown run_id. Use past_runs to list runs."), isError = true)

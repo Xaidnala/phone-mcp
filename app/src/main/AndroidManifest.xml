@@ -38,6 +38,18 @@
             android:label="Claude run logs" />
 
         <activity
+            android:name=".LoginActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
+            android:label="Sign in" />
+
+        <activity
+            android:name=".StatsActivity"
+            android:exported="false"
+            android:label="Statistics" />
+
+        <activity
             android:name=".RunActivity"
             android:exported="false"
             android:label="Run" />

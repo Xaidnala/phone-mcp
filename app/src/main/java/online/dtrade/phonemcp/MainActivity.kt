@@ -1,7 +1,6 @@
 package online.dtrade.phonemcp
 
 import android.Manifest
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -23,7 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-class MainActivity : Activity() {
+class MainActivity : SecureActivity() {
 
     private lateinit var controlStatus: TextView
     private lateinit var batteryStatus: TextView
@@ -35,6 +34,8 @@ class MainActivity : Activity() {
     private lateinit var controlState: TextView
     private lateinit var stopBtn: Button
     private lateinit var floatBtn: Button
+    private lateinit var accountView: TextView
+    private lateinit var statsView: TextView
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
         override fun run() { refresh(); handler.postDelayed(this, 2000) }
@@ -67,6 +68,24 @@ class MainActivity : Activity() {
 
         col.addView(label("Phone MCP", 26f, true))
         col.addView(label("Lets Claude see and control this phone. by Diaz", 13f).apply { setTextColor(Color.LTGRAY) })
+
+        col.addView(label("Account", 17f, true))
+        accountView = label("", 13f).apply { setTextColor(Color.LTGRAY) }
+        col.addView(accountView)
+        val accountRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        accountRow.addView(button("Change password") { LoginActivity.showChangePassword(this) })
+        accountRow.addView(button("Log out") {
+            Auth.logout()
+            startActivity(Intent(this, LoginActivity::class.java))
+        })
+        col.addView(accountRow)
+
+        col.addView(label("Statistics", 17f, true))
+        statsView = label("", 13f).apply { setTextColor(Color.parseColor("#9FD5A8")) }
+        col.addView(statsView)
+        col.addView(button("Open statistics (per run, per day, per task, per tool)") {
+            startActivity(Intent(this, StatsActivity::class.java))
+        })
 
         col.addView(label("Claude control & logs", 17f, true))
         controlState = label("")
@@ -228,5 +247,22 @@ class MainActivity : Activity() {
         }
         stopBtn.text = if (Control.stopped) "▶ Resume Claude" else "■ Stop Claude now"
         floatBtn.text = if (AppSettings.floatingButton(this)) "Hide floating Stop button" else "Show floating Stop button"
+
+        accountView.text = "Signed in as ${Auth.user ?: "-"}. Locks after ${Auth.AUTO_LOCK_MS / 60000} minutes away."
+        if (System.currentTimeMillis() - statsAt > 30_000) {
+            statsAt = System.currentTimeMillis()
+            Thread {
+                val t = try {
+                    val today = RunStats.aggregate(1)
+                    val all = RunStats.aggregate(0)
+                    "Last 24 h: ${today.optInt("runs")} runs, ${today.optInt("actions")} actions, ${today.optInt("action_errors")} errors, " +
+                        RunStats.dur(today.optLong("total_ms")) + "\nAll time: ${all.optInt("runs")} runs, ${all.optInt("completed")} completed, " +
+                        "${all.optInt("actions")} actions, " + RunStats.dur(all.optLong("total_ms"))
+                } catch (e: Exception) { "Statistics not available yet" }
+                runOnUiThread { statsView.text = t }
+            }.start()
+        }
     }
+
+    private var statsAt = 0L
 }
