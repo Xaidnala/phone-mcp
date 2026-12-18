@@ -1,0 +1,122 @@
+package online.dtrade.phonemcp
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.PowerManager
+import java.security.SecureRandom
+
+object AppSettings {
+    private const val PREFS = "phone_mcp"
+    private const val CHARS = "abcdefghijkmnpqrstuvwxyz23456789"
+
+    fun secret(ctx: Context): String {
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.getString("secret", null)?.let { return it }
+        return newSecret(ctx)
+    }
+
+    fun newSecret(ctx: Context): String {
+        val r = SecureRandom()
+        val s = (1..28).map { CHARS[r.nextInt(CHARS.length)] }.joinToString("")
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("secret", s).apply()
+        return s
+    }
+}
+
+class ServerService : Service() {
+
+    companion object {
+        const val PORT = 8765
+        private const val CHANNEL = "server"
+
+        @Volatile var running = false
+            private set
+        @Volatile var tunnel: Tunnel? = null
+            private set
+        var onChange: (() -> Unit)? = null
+
+        fun connectorUrl(ctx: Context): String? {
+            val base = tunnel?.publicUrl ?: return null
+            return "$base/${AppSettings.secret(ctx)}/mcp"
+        }
+
+        fun start(ctx: Context) {
+            ctx.startForegroundService(Intent(ctx, ServerService::class.java))
+        }
+
+        fun stop(ctx: Context) {
+            ctx.stopService(Intent(ctx, ServerService::class.java))
+        }
+    }
+
+    private var server: McpServer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(1, notification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (!running) {
+            running = true
+            try {
+                server = McpServer(PORT, AppSettings.secret(this)).also {
+                    it.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true)
+                }
+                ActivityLog.add("Server listening on 127.0.0.1:$PORT")
+            } catch (e: Exception) {
+                ActivityLog.add("Server failed: ${e.message}")
+            }
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonemcp:server").apply { acquire() }
+            tunnel = Tunnel(this, PORT).also { t ->
+                t.onChange = {
+                    updateNotification(if (t.publicUrl != null) "Online — Claude can connect" else t.status)
+                    onChange?.invoke()
+                }
+                t.start()
+            }
+            onChange?.invoke()
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        tunnel?.stop()
+        tunnel = null
+        server?.stop()
+        server = null
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        ActivityLog.add("Server stopped")
+        onChange?.invoke()
+        super.onDestroy()
+    }
+
+    private fun notification(text: String): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL, "Phone MCP server", NotificationManager.IMPORTANCE_LOW))
+        }
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle("Phone MCP")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun updateNotification(text: String) {
+        getSystemService(NotificationManager::class.java).notify(1, notification(text))
+    }
+}

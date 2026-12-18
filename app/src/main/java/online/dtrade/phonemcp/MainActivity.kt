@@ -1,0 +1,174 @@
+package online.dtrade.phonemcp
+
+import android.Manifest
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+
+class MainActivity : Activity() {
+
+    private lateinit var controlStatus: TextView
+    private lateinit var batteryStatus: TextView
+    private lateinit var serverStatus: TextView
+    private lateinit var urlView: TextView
+    private lateinit var startStop: Button
+    private lateinit var copyBtn: Button
+    private lateinit var logView: TextView
+    private val handler = Handler(Looper.getMainLooper())
+    private val ticker = object : Runnable {
+        override fun run() { refresh(); handler.postDelayed(this, 2000) }
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun label(text: String, size: Float = 15f, bold: Boolean = false) = TextView(this).apply {
+        this.text = text
+        textSize = size
+        setTextColor(Color.WHITE)
+        if (bold) typeface = Typeface.DEFAULT_BOLD
+        setPadding(0, dp(6), 0, dp(6))
+    }
+
+    private fun button(text: String, onClick: () -> Unit) = Button(this).apply {
+        this.text = text
+        isAllCaps = false
+        setOnClickListener { onClick() }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(24), dp(18), dp(24))
+            setBackgroundColor(Color.parseColor("#101418"))
+        }
+
+        col.addView(label("Phone MCP", 26f, true))
+        col.addView(label("Lets Claude see and control this phone. by Diaz", 13f).apply { setTextColor(Color.LTGRAY) })
+
+        col.addView(label("1. Control permission", 17f, true))
+        controlStatus = label("")
+        col.addView(controlStatus)
+        col.addView(button("Open accessibility settings") {
+            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        })
+        col.addView(label("If the switch is greyed out: App info → ⋮ → Allow restricted settings, then try again.", 12f)
+            .apply { setTextColor(Color.LTGRAY) })
+        col.addView(button("Open app info") {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName")))
+        })
+
+        col.addView(label("2. Keep running in background", 17f, true))
+        batteryStatus = label("")
+        col.addView(batteryStatus)
+        col.addView(button("Allow unrestricted battery") {
+            @Suppress("BatteryLife")
+            startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")))
+        })
+
+        col.addView(label("3. Server", 17f, true))
+        serverStatus = label("")
+        col.addView(serverStatus)
+        startStop = button("Start") {
+            if (ServerService.running) ServerService.stop(this) else ServerService.start(this)
+            handler.postDelayed({ refresh() }, 300)
+        }
+        col.addView(startStop)
+
+        col.addView(label("Connector URL (add it in Claude → Settings → Connectors → Add custom connector):", 13f)
+            .apply { setTextColor(Color.LTGRAY) })
+        urlView = label("—", 14f).apply {
+            setTextIsSelectable(true)
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#7FDBFF"))
+        }
+        col.addView(urlView)
+        copyBtn = button("Copy URL") {
+            val url = ServerService.connectorUrl(this) ?: return@button
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("connector", url))
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+        }
+        col.addView(copyBtn)
+        col.addView(label("The address changes each time the server starts, so update the connector after a restart. " +
+                "Keep the URL private: it contains your secret key.", 12f).apply { setTextColor(Color.LTGRAY) })
+        col.addView(button("Make a new secret key") {
+            AppSettings.newSecret(this)
+            if (ServerService.running) {
+                ServerService.stop(this)
+                handler.postDelayed({ ServerService.start(this) }, 800)
+            }
+            Toast.makeText(this, "New key made. Update the connector URL in Claude.", Toast.LENGTH_LONG).show()
+        })
+
+        col.addView(label("Activity", 17f, true))
+        logView = label("", 12f).apply {
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.START
+        }
+        col.addView(logView)
+
+        setContentView(ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#101418"))
+            addView(col)
+        })
+
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        }
+
+        ActivityLog.listener = { runOnUiThread { logView.text = ActivityLog.text() } }
+        ServerService.onChange = { runOnUiThread { refresh() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        handler.post(ticker)
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(ticker)
+        super.onPause()
+    }
+
+    private fun refresh() {
+        val controlOn = PhoneAccessibilityService.instance != null
+        controlStatus.text = if (controlOn) "✅ On" else "❌ Off — turn on \"Phone MCP control\" under Downloaded/Installed apps"
+
+        val pm = getSystemService(PowerManager::class.java)
+        batteryStatus.text = if (pm.isIgnoringBatteryOptimizations(packageName)) "✅ Unrestricted"
+        else "⚠️ Restricted — the phone may stop the server in the background"
+
+        val running = ServerService.running
+        startStop.text = if (running) "Stop server" else "Start server"
+        val t = ServerService.tunnel
+        serverStatus.text = when {
+            !running -> "Stopped"
+            t?.publicUrl != null -> "✅ Online"
+            else -> "⏳ ${t?.status ?: "starting"}"
+        }
+        val url = ServerService.connectorUrl(this)
+        urlView.text = url ?: "—"
+        copyBtn.visibility = if (url != null) View.VISIBLE else View.GONE
+        logView.text = ActivityLog.text()
+    }
+}
