@@ -18,8 +18,10 @@ class McpServer(port: Int, private val secret: String) : NanoHTTPD("127.0.0.1", 
     override fun serve(session: IHTTPSession): Response {
         val path = session.uri.trimEnd('/')
         if (path != "/$secret/mcp" && path != "/$secret") {
+            ActivityLog.add("${session.method} ${path.replace(secret, "<key>").take(60)} → 404")
             return text(Response.Status.NOT_FOUND, "Not found")
         }
+        if (session.method != Method.POST) ActivityLog.add("${session.method} /<key>/mcp")
         return when (session.method) {
             Method.POST -> handlePost(session)
             Method.GET -> text(Response.Status.METHOD_NOT_ALLOWED, "SSE stream not supported")
@@ -35,10 +37,7 @@ class McpServer(port: Int, private val secret: String) : NanoHTTPD("127.0.0.1", 
     private fun json(body: String): Response =
         newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", body)
 
-    private fun readBody(session: IHTTPSession): String {
-        val len = session.headers["content-length"]?.toIntOrNull() ?: 0
-        if (len <= 0) return ""
-        val input = session.inputStream
+    private fun readExactly(input: java.io.InputStream, len: Int): ByteArray {
         val buf = ByteArray(len)
         var read = 0
         while (read < len) {
@@ -46,12 +45,50 @@ class McpServer(port: Int, private val secret: String) : NanoHTTPD("127.0.0.1", 
             if (n < 0) break
             read += n
         }
-        return String(buf, 0, read, Charsets.UTF_8)
+        return if (read == len) buf else buf.copyOf(read)
+    }
+
+    private fun readLine(input: java.io.InputStream): String {
+        val sb = StringBuilder()
+        while (true) {
+            val c = input.read()
+            if (c < 0 || c == '\n'.code) break
+            if (c != '\r'.code) sb.append(c.toChar())
+        }
+        return sb.toString()
+    }
+
+    /** Reads the request body; handles Content-Length and chunked encoding (cloudflared often sends chunked). */
+    private fun readBody(session: IHTTPSession): String {
+        val input = session.inputStream
+        val te = session.headers["transfer-encoding"]?.lowercase() ?: ""
+        if (te.contains("chunked")) {
+            val out = java.io.ByteArrayOutputStream()
+            while (true) {
+                val sizeLine = readLine(input).substringBefore(';').trim()
+                val size = sizeLine.toIntOrNull(16) ?: break
+                if (size == 0) {
+                    while (readLine(input).isNotEmpty()) { /* skip trailers */ }
+                    break
+                }
+                out.write(readExactly(input, size))
+                readLine(input) // CRLF after chunk
+            }
+            return out.toString("UTF-8")
+        }
+        val len = session.headers["content-length"]?.toIntOrNull() ?: 0
+        if (len <= 0) return ""
+        return String(readExactly(input, len), Charsets.UTF_8)
     }
 
     private fun handlePost(session: IHTTPSession): Response {
-        val raw = try { readBody(session) } catch (e: Exception) { "" }
+        val raw = try { readBody(session) } catch (e: Exception) {
+            ActivityLog.add("Body read error: ${e.message}"); ""
+        }
         val trimmed = raw.trim()
+        val te = session.headers["transfer-encoding"] ?: "-"
+        ActivityLog.add("POST ${trimmed.length}B te=$te " +
+                (Regex("\"method\"\\s*:\\s*\"([^\"]+)\"").find(trimmed)?.groupValues?.get(1) ?: "?"))
         return try {
             if (trimmed.startsWith("[")) {
                 val arr = JSONArray(trimmed)
