@@ -67,7 +67,7 @@ class Tunnel(private val context: Context, private val localPort: Int) {
                 val started = System.currentTimeMillis()
                 p.inputStream.bufferedReader().forEachLine { line ->
                     val m = urlRegex.find(line)
-                    if (m != null && publicUrl == null) {
+                    if (m != null && publicUrl == null && m.value != "https://api.trycloudflare.com") {
                         publicUrl = m.value
                         setStatus("online")
                         ActivityLog.add("Tunnel online: ${m.value}")
