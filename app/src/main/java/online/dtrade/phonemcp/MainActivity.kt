@@ -16,6 +16,8 @@ import android.os.PowerManager
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.text.InputType
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -85,7 +87,34 @@ class MainActivity : Activity() {
                 Uri.parse("package:$packageName")))
         })
 
-        col.addView(label("3. Server", 17f, true))
+        col.addView(label("3. Your server (fixed address)", 17f, true))
+        col.addView(label("Fill both to use your own relay, e.g. https://phone.d-trade.online. Leave empty to use a free Cloudflare address that changes on every restart.", 12f)
+            .apply { setTextColor(Color.LTGRAY) })
+        val urlInput = EditText(this).apply {
+            hint = "https://phone.d-trade.online"
+            setText(AppSettings.relayUrl(this@MainActivity))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+        }
+        val keyInput = EditText(this).apply {
+            hint = "Relay key (from the server setup)"
+            setText(AppSettings.relayKey(this@MainActivity))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+        }
+        col.addView(urlInput)
+        col.addView(keyInput)
+        col.addView(button("Save server settings") {
+            AppSettings.setRelay(this, urlInput.text.toString(), keyInput.text.toString())
+            if (ServerService.running) {
+                ServerService.stop(this)
+                handler.postDelayed({ ServerService.start(this) }, 800)
+            }
+            Toast.makeText(this, if (AppSettings.relayMode(this)) "Using your server" else "Using Cloudflare quick tunnel",
+                Toast.LENGTH_SHORT).show()
+        })
+
+        col.addView(label("4. Server", 17f, true))
         serverStatus = label("")
         col.addView(serverStatus)
         startStop = button("Start") {
@@ -108,7 +137,7 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
         }
         col.addView(copyBtn)
-        col.addView(label("The address changes each time the server starts, so update the connector after a restart. " +
+        col.addView(label("With the Cloudflare option the address changes each time the server starts. With your own server it stays the same. " +
                 "Keep the URL private: it contains your secret key.", 12f).apply { setTextColor(Color.LTGRAY) })
         col.addView(button("Make a new secret key") {
             AppSettings.newSecret(this)
@@ -160,13 +189,12 @@ class MainActivity : Activity() {
 
         val running = ServerService.running
         startStop.text = if (running) "Stop server" else "Start server"
-        val t = ServerService.tunnel
         serverStatus.text = when {
             !running -> "Stopped"
-            t?.publicUrl != null -> "✅ Online"
-            else -> "⏳ ${t?.status ?: "starting"}"
+            ServerService.isOnline() -> "✅ Online"
+            else -> "⏳ ${ServerService.statusText()}"
         }
-        val url = ServerService.connectorUrl(this)
+        val url = if (ServerService.isOnline()) ServerService.connectorUrl(this) else null
         urlView.text = url ?: "—"
         copyBtn.visibility = if (url != null) View.VISIBLE else View.GONE
         logView.text = ActivityLog.text()

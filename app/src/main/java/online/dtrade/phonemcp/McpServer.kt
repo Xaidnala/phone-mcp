@@ -13,7 +13,6 @@ import java.io.ByteArrayOutputStream
  */
 class McpServer(port: Int, private val secret: String) : NanoHTTPD("127.0.0.1", port) {
 
-    private val supportedVersions = listOf("2025-06-18", "2025-03-26", "2024-11-05")
 
     override fun serve(session: IHTTPSession): Response {
         val path = session.uri.trimEnd('/')
@@ -85,27 +84,43 @@ class McpServer(port: Int, private val secret: String) : NanoHTTPD("127.0.0.1", 
         val raw = try { readBody(session) } catch (e: Exception) {
             ActivityLog.add("Body read error: ${e.message}"); ""
         }
-        val trimmed = raw.trim()
         val te = session.headers["transfer-encoding"] ?: "-"
-        ActivityLog.add("POST ${trimmed.length}B te=$te " +
-                (Regex("\"method\"\\s*:\\s*\"([^\"]+)\"").find(trimmed)?.groupValues?.get(1) ?: "?"))
+        ActivityLog.add("POST ${raw.trim().length}B te=$te ${McpHandler.methodOf(raw)}")
+        val reply = McpHandler.process(raw)
+        return if (reply == null) newFixedLengthResponse(Response.Status.ACCEPTED, "text/plain", "")
+        else json(reply)
+    }
+}
+
+/** Transport-independent MCP logic, shared by the local server and the relay client. */
+object McpHandler {
+    private val supportedVersions = listOf("2025-06-18", "2025-03-26", "2024-11-05")
+
+    const val INSTRUCTIONS =
+        "This server controls the owner's Android phone. Take a screenshot first to see the screen. " +
+        "All x/y coordinates are pixels in the screenshot image (720 px wide). " +
+        "Use describe_screen for apps with normal buttons and text; games usually need screenshots. " +
+        "Pass screenshot_after=true on actions to see the result in the same call."
+
+    fun methodOf(raw: String): String =
+        Regex("\"method\"\\s*:\\s*\"([^\"]+)\"").find(raw)?.groupValues?.get(1) ?: "?"
+
+    /** Returns the JSON reply, or null when there is nothing to send back (HTTP 202). */
+    fun process(raw: String): String? {
+        val trimmed = raw.trim()
         return try {
             if (trimmed.startsWith("[")) {
                 val arr = JSONArray(trimmed)
                 val out = JSONArray()
                 for (i in 0 until arr.length()) handleMessage(arr.getJSONObject(i))?.let { out.put(it) }
-                if (out.length() == 0) accepted() else json(out.toString())
+                if (out.length() == 0) null else out.toString()
             } else {
-                val reply = handleMessage(JSONObject(trimmed))
-                if (reply == null) accepted() else json(reply.toString())
+                handleMessage(JSONObject(trimmed))?.toString()
             }
         } catch (e: Exception) {
-            json(errorReply(JSONObject.NULL, -32700, "Parse error: ${e.message}").toString())
+            errorReply(JSONObject.NULL, -32700, "Parse error: ${e.message}").toString()
         }
     }
-
-    private fun accepted(): Response =
-        newFixedLengthResponse(Response.Status.ACCEPTED, "text/plain", "")
 
     private fun errorReply(id: Any, code: Int, msg: String) = JSONObject()
         .put("jsonrpc", "2.0").put("id", id)
@@ -114,7 +129,6 @@ class McpServer(port: Int, private val secret: String) : NanoHTTPD("127.0.0.1", 
     private fun resultReply(id: Any, result: JSONObject) = JSONObject()
         .put("jsonrpc", "2.0").put("id", id).put("result", result)
 
-    /** Returns null for notifications. */
     private fun handleMessage(msg: JSONObject): JSONObject? {
         if (!msg.has("id") || msg.isNull("id")) return null // notification
         val id = msg.get("id")
@@ -146,14 +160,6 @@ class McpServer(port: Int, private val secret: String) : NanoHTTPD("127.0.0.1", 
         } catch (e: Exception) {
             errorReply(id, -32603, e.message ?: "Internal error")
         }
-    }
-
-    companion object {
-        const val INSTRUCTIONS =
-            "This server controls the owner's Android phone. Take a screenshot first to see the screen. " +
-            "All x/y coordinates are pixels in the screenshot image (720 px wide). " +
-            "Use describe_screen for apps with normal buttons and text; games usually need screenshots. " +
-            "Pass screenshot_after=true on actions to see the result in the same call."
     }
 }
 

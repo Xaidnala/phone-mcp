@@ -28,6 +28,14 @@ object AppSettings {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("secret", s).apply()
         return s
     }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun relayUrl(ctx: Context): String = prefs(ctx).getString("relay_url", "") ?: ""
+    fun relayKey(ctx: Context): String = prefs(ctx).getString("relay_key", "") ?: ""
+    fun setRelay(ctx: Context, url: String, key: String) {
+        prefs(ctx).edit().putString("relay_url", url.trim()).putString("relay_key", key.trim()).apply()
+    }
+    fun relayMode(ctx: Context) = relayUrl(ctx).isNotEmpty() && relayKey(ctx).isNotEmpty()
 }
 
 class ServerService : Service() {
@@ -40,12 +48,18 @@ class ServerService : Service() {
             private set
         @Volatile var tunnel: Tunnel? = null
             private set
+        @Volatile var relay: RelayClient? = null
+            private set
         var onChange: (() -> Unit)? = null
 
         fun connectorUrl(ctx: Context): String? {
+            relay?.let { return it.connectorUrl() }
             val base = tunnel?.publicUrl ?: return null
             return "$base/${AppSettings.secret(ctx)}/mcp"
         }
+
+        fun isOnline(): Boolean = relay?.connected == true || tunnel?.publicUrl != null
+        fun statusText(): String = relay?.status ?: tunnel?.status ?: "starting"
 
         fun start(ctx: Context) {
             ctx.startForegroundService(Intent(ctx, ServerService::class.java))
@@ -65,6 +79,21 @@ class ServerService : Service() {
         startForeground(1, notification("Starting…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         if (!running) {
             running = true
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonemcp:server").apply { acquire() }
+            if (AppSettings.relayMode(this)) {
+                ActivityLog.add("Mode: my server (${AppSettings.relayUrl(this)})")
+                relay = RelayClient(AppSettings.relayUrl(this), AppSettings.relayKey(this)).also { r ->
+                    r.onChange = {
+                        updateNotification(if (r.connected) "Online — Claude can connect" else r.status)
+                        onChange?.invoke()
+                    }
+                    r.start()
+                }
+                onChange?.invoke()
+                return START_STICKY
+            }
+            ActivityLog.add("Mode: Cloudflare quick tunnel")
             try {
                 server = McpServer(PORT, AppSettings.secret(this)).also {
                     it.start(fi.iki.elonen.NanoHTTPD.SOCKET_READ_TIMEOUT, true)
@@ -73,8 +102,6 @@ class ServerService : Service() {
             } catch (e: Exception) {
                 ActivityLog.add("Server failed: ${e.message}")
             }
-            wakeLock = getSystemService(PowerManager::class.java)
-                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonemcp:server").apply { acquire() }
             tunnel = Tunnel(this, PORT).also { t ->
                 t.onChange = {
                     updateNotification(if (t.publicUrl != null) "Online — Claude can connect" else t.status)
@@ -91,6 +118,8 @@ class ServerService : Service() {
         running = false
         tunnel?.stop()
         tunnel = null
+        relay?.stop()
+        relay = null
         server?.stop()
         server = null
         wakeLock?.let { if (it.isHeld) it.release() }

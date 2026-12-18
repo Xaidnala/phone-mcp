@@ -1,0 +1,28 @@
+services:
+  relay:
+    build: .
+    container_name: phone-relay
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "7070:7070"
+
+  # HTTPS for phone.d-trade.online. Only start this if nothing else on the
+  # server already uses ports 80/443:  docker compose --profile https up -d
+  caddy:
+    image: caddy:2
+    container_name: phone-relay-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      - relay
+
+volumes:
+  caddy_data:

@@ -9,6 +9,27 @@ permissions:
   contents: write
 
 jobs:
+  relay-test:
+    runs-on: ubuntu-latest
+    env:
+      RELAY_KEY: testkey-0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install aiohttp==3.10.10
+      - name: Run relay and test it
+        working-directory: relay
+        run: |
+          python -u relay.py > relay.log 2>&1 &
+          sleep 3
+          python test_relay.py
+          cat relay.log
+      - name: Docker build
+        working-directory: relay
+        run: docker build -t phone-relay .
+
   build:
     runs-on: ubuntu-latest
     env:
