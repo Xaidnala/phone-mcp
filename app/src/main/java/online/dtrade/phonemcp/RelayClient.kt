@@ -94,6 +94,15 @@ class RelayClient(private val serverUrl: String, private val key: String) {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (ws === webSocket) {
+                    if (reason.contains("replaced")) {
+                        // Another phone (or app) signed in with the same key. Don't fight it:
+                        // reconnecting would kick that one off again, every few seconds.
+                        wanted = false
+                        ws = null
+                        ActivityLog.add("Another phone connected with this key — stopped here")
+                        setStatus("another phone is using this key — give each phone its own user key, then Start again", false)
+                        return
+                    }
                     ActivityLog.add("Relay closed ($code ${reason.take(40)})")
                     scheduleReconnect()
                 }

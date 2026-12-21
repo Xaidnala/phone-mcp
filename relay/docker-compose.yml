@@ -4,6 +4,10 @@ services:
     container_name: phone-relay
     restart: unless-stopped
     env_file: .env
+    environment:
+      - DATA_DIR=/data
+    volumes:
+      - ./data:/data
     ports:
       - "7070:7070"
 

@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       RELAY_KEY: testkey-0123456789abcdef
+      DATA_DIR: ${{ github.workspace }}/relay-data
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,7 +25,7 @@ jobs:
         run: |
           python -u relay.py > relay.log 2>&1 &
           sleep 3
-          python test_relay.py
+          python test_relay.py || { cat relay.log; exit 1; }
           cat relay.log
       - name: Docker build
         working-directory: relay
