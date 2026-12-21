@@ -29,6 +29,9 @@ object Auth {
 
     @Volatile var user: String? = null
         private set
+    /** "admin" for the local account, "server" for a user signed in with a relay key. */
+    @Volatile var role: String = "admin"
+        private set
     @Volatile private var lastActive = 0L
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -87,6 +90,7 @@ object Auth {
         if (ok) {
             p.edit().putInt("fails", 0).putLong("lock_until", 0L).apply()
             user = key
+            role = rec?.optString("role", "admin") ?: "admin"
             lastActive = System.currentTimeMillis()
             return Result.Ok
         }
@@ -100,7 +104,34 @@ object Auth {
         }
     }
 
+    /** True when [name] is an account stored on this phone (e.g. admin). */
+    fun isLocalUser(ctx: Context, name: String) = users(ctx).has(name.trim().lowercase())
+
+    /** Counts a wrong server sign-in like a wrong password (same lockout). */
+    fun serverFailed(ctx: Context, name: String): Result {
+        addHistory(ctx, name.trim().lowercase(), false)
+        val p = prefs(ctx)
+        val fails = p.getInt("fails", 0) + 1
+        return if (fails >= MAX_FAILS) {
+            p.edit().putInt("fails", 0).putLong("lock_until", System.currentTimeMillis() + LOCKOUT_MS).apply()
+            Result.Locked(LOCKOUT_MS)
+        } else {
+            p.edit().putInt("fails", fails).apply()
+            Result.Wrong(MAX_FAILS - fails)
+        }
+    }
+
+    /** Signs in a relay-server user whose name and key the server confirmed. */
+    fun serverSignedIn(ctx: Context, name: String) {
+        addHistory(ctx, name, true)
+        prefs(ctx).edit().putInt("fails", 0).putLong("lock_until", 0L).apply()
+        user = name
+        role = "server"
+        lastActive = System.currentTimeMillis()
+    }
+
     fun changePassword(ctx: Context, old: String, new: String): String? {
+        if (role == "server") return "Server users sign in with their key, which can't be changed."
         val name = user ?: return "Not signed in."
         val all = users(ctx)
         val rec = all.optJSONObject(name) ?: return "Unknown user."

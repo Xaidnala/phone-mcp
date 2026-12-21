@@ -206,6 +206,21 @@ async def api_create(request: web.Request):
     return web.json_response({"name": name, "key": key})
 
 
+async def api_login(request: web.Request):
+    """Phone app sign-in for a server user: name + key must match."""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    name = str(data.get("name", "")).strip()
+    key = str(data.get("key", "")).strip()
+    owner = user_for_key(key)
+    if owner is None or owner.lower() != name.lower():
+        await asyncio.sleep(1)  # slow down guessing
+        return web.json_response({"error": "wrong name or key"}, status=401)
+    return web.json_response({"name": owner})
+
+
 async def api_delete(request: web.Request):
     if not is_admin(request):
         return web.json_response({"error": "admin key required"}, status=401)
@@ -338,6 +353,7 @@ def main():
     app.router.add_get("/admin", admin_page)
     app.router.add_get("/api/users", api_users)
     app.router.add_post("/api/users", api_create)
+    app.router.add_post("/api/login", api_login)
     app.router.add_delete("/api/users/{key}", api_delete)
     app.router.add_route("*", "/{key}/mcp", mcp)
     app.router.add_route("*", "/{key}/mcp/", mcp)

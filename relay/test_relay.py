@@ -36,6 +36,11 @@ async def main():
         async with s.get(f"{BASE}/admin") as r:
             assert r.status == 200 and "Phone MCP users" in await r.text()
 
+        async with s.post(f"{BASE}/api/login", json={"name": "ALI", "key": ali}) as r:
+            assert r.status == 200 and (await r.json())["name"] == "Ali", r.status
+        async with s.post(f"{BASE}/api/login", json={"name": "admin", "key": ali}) as r:
+            assert r.status == 401, r.status
+
         r1, r2 = asyncio.Event(), asyncio.Event()
         p1 = asyncio.create_task(fake_phone(ADMIN, "admin-phone", r1))
         p2 = asyncio.create_task(fake_phone(ali, "ali-phone", r2))

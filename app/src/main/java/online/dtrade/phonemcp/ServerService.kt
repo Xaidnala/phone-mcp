@@ -35,6 +35,9 @@ object AppSettings {
     fun setRelay(ctx: Context, url: String, key: String) {
         prefs(ctx).edit().putString("relay_url", url.trim()).putString("relay_key", key.trim()).apply()
     }
+    /** Name of the server user whose key is locked on this phone, or "" when none. */
+    fun lockedUser(ctx: Context): String = prefs(ctx).getString("locked_user", "") ?: ""
+    fun setLockedUser(ctx: Context, name: String) { prefs(ctx).edit().putString("locked_user", name).apply() }
     fun relayMode(ctx: Context) = relayUrl(ctx).isNotEmpty() && relayKey(ctx).isNotEmpty()
 
     fun floatingButton(ctx: Context) = prefs(ctx).getBoolean("floating_button", true)

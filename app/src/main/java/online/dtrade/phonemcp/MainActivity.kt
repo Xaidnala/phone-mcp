@@ -152,13 +152,13 @@ class MainActivity : SecureActivity() {
         col.addView(label("3. Your server (fixed address)", 17f, true))
         col.addView(label("Fill both to use your own relay, e.g. https://phone.d-trade.online. Leave empty to use a free Cloudflare address that changes on every restart.", 12f)
             .apply { setTextColor(Color.LTGRAY) })
-        val urlInput = EditText(this).apply {
+        urlInput = EditText(this).apply {
             hint = "https://phone.d-trade.online"
             setText(AppSettings.relayUrl(this@MainActivity))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
         }
-        val keyInput = EditText(this).apply {
+        keyInput = EditText(this).apply {
             hint = "Relay key (from the server setup)"
             setText(AppSettings.relayKey(this@MainActivity))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
@@ -166,7 +166,18 @@ class MainActivity : SecureActivity() {
         }
         col.addView(urlInput)
         col.addView(keyInput)
-        col.addView(button("Save server settings") {
+        lockedView = label("", 12f).apply { setTextColor(Color.parseColor("#F5C26B")) }
+        col.addView(lockedView)
+        unlinkBtn = button("Remove server user from this phone (local admin only)") {
+            AppSettings.setLockedUser(this, "")
+            AppSettings.setRelay(this, AppSettings.relayUrl(this), "")
+            if (ServerService.running) ServerService.stop(this)
+            Toast.makeText(this, "Server user removed. The key is cleared.", Toast.LENGTH_LONG).show()
+            refresh()
+        }
+        col.addView(unlinkBtn)
+        saveRelayBtn = button("Save server settings") {
+            if (AppSettings.lockedUser(this).isNotEmpty()) return@button
             AppSettings.setRelay(this, urlInput.text.toString(), keyInput.text.toString())
             if (ServerService.running) {
                 ServerService.stop(this)
@@ -174,7 +185,8 @@ class MainActivity : SecureActivity() {
             }
             Toast.makeText(this, if (AppSettings.relayMode(this)) "Using your server" else "Using Cloudflare quick tunnel",
                 Toast.LENGTH_SHORT).show()
-        })
+        }
+        col.addView(saveRelayBtn)
 
         col.addView(label("4. Server", 17f, true))
         serverStatus = label("")
@@ -201,14 +213,15 @@ class MainActivity : SecureActivity() {
         col.addView(copyBtn)
         col.addView(label("With the Cloudflare option the address changes each time the server starts. With your own server it stays the same. " +
                 "Keep the URL private: it contains your secret key.", 12f).apply { setTextColor(Color.LTGRAY) })
-        col.addView(button("Make a new secret key") {
+        newKeyBtn = button("Make a new secret key") {
             AppSettings.newSecret(this)
             if (ServerService.running) {
                 ServerService.stop(this)
                 handler.postDelayed({ ServerService.start(this) }, 800)
             }
             Toast.makeText(this, "New key made. Update the connector URL in Claude.", Toast.LENGTH_LONG).show()
-        })
+        }
+        col.addView(newKeyBtn)
 
         col.addView(label("Activity", 17f, true))
         logView = label("", 12f).apply {
@@ -242,7 +255,26 @@ class MainActivity : SecureActivity() {
         super.onPause()
     }
 
+    private lateinit var urlInput: EditText
+    private lateinit var keyInput: EditText
+    private lateinit var lockedView: TextView
+    private lateinit var unlinkBtn: Button
+    private lateinit var saveRelayBtn: Button
+    private lateinit var newKeyBtn: Button
+
     private fun refresh() {
+        val lockedUser = AppSettings.lockedUser(this)
+        val locked = lockedUser.isNotEmpty()
+        urlInput.isEnabled = !locked
+        keyInput.isEnabled = !locked
+        saveRelayBtn.visibility = if (locked) View.GONE else View.VISIBLE
+        if (locked && keyInput.text.toString() != AppSettings.relayKey(this)) {
+            keyInput.setText(AppSettings.relayKey(this)); urlInput.setText(AppSettings.relayUrl(this))
+        }
+        lockedView.text = if (locked) "🔒 Assigned to server user \"$lockedUser\". The key can't be changed here." else ""
+        lockedView.visibility = if (locked) View.VISIBLE else View.GONE
+        newKeyBtn.visibility = if (locked) View.GONE else View.VISIBLE
+        unlinkBtn.visibility = if (locked && Auth.role == "admin" && Auth.user != null) View.VISIBLE else View.GONE
         val controlOn = PhoneAccessibilityService.instance != null
         controlStatus.text = if (controlOn) "✅ On" else "❌ Off — turn on \"Phone MCP control\" under Downloaded/Installed apps"
 
