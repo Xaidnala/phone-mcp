@@ -32,14 +32,14 @@ class StatsActivity : SecureActivity() {
     private fun txt(s: String, size: Float = 14f, color: String = "#FFFFFF", bold: Boolean = false) = TextView(this).apply {
         text = s
         textSize = size
-        setTextColor(Color.parseColor(color))
+        setTextColor(Ui.color(color))
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
     private fun card(title: String? = null): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(14), dp(12), dp(14), dp(12))
-        background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor("#1B232B")) }
+        background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(Ui.color("#1B232B")) }
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             .apply { setMargins(0, dp(6), 0, dp(6)) }
         if (title != null) addView(txt(title, 16f, bold = true).apply { setPadding(0, 0, 0, dp(6)) })
@@ -71,7 +71,8 @@ class StatsActivity : SecureActivity() {
         col.addView(HorizontalScrollView(this).apply { addView(row) })
         body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(body)
-        setContentView(ScrollView(this).apply { setBackgroundColor(Color.parseColor("#101418")); addView(col) })
+        Ui.styleTree(col); Ui.lightBars(this)
+        setContentView(ScrollView(this).apply { setBackgroundColor(Ui.color("#101418")); addView(col) })
     }
 
     override fun onResume() {
@@ -124,11 +125,11 @@ class StatsActivity : SecureActivity() {
         val track = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(0, dp(14), 1f)
-            background = GradientDrawable().apply { cornerRadius = dp(4).toFloat(); setColor(Color.parseColor("#26313B")) }
+            background = GradientDrawable().apply { cornerRadius = dp(4).toFloat(); setColor(Ui.color("#26313B")) }
         }
         val frac = if (max <= 0) 0f else (value / max).toFloat().coerceIn(0f, 1f)
         track.addView(View(this).apply {
-            background = GradientDrawable().apply { cornerRadius = dp(4).toFloat(); setColor(Color.parseColor(color)) }
+            background = GradientDrawable().apply { cornerRadius = dp(4).toFloat(); setColor(Ui.color(color)) }
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, frac)
         })
         track.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f - frac) })

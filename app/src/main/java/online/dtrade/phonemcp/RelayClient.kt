@@ -32,6 +32,7 @@ class RelayClient(private val serverUrl: String, private val key: String) {
     @Volatile private var ws: WebSocket? = null
     @Volatile private var wanted = false
     private var backoffMs = 2000L
+    private val replacedAt = mutableListOf<Long>()
 
     fun connectorUrl(): String = "${serverUrl.trimEnd('/')}/$key/mcp"
 
@@ -95,12 +96,22 @@ class RelayClient(private val serverUrl: String, private val key: String) {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (ws === webSocket) {
                     if (reason.contains("replaced")) {
-                        // Another phone (or app) signed in with the same key. Don't fight it:
-                        // reconnecting would kick that one off again, every few seconds.
-                        wanted = false
-                        ws = null
-                        ActivityLog.add("Another phone connected with this key — stopped here")
-                        setStatus("another phone is using this key — give each phone its own user key, then Start again", false)
+                        // The same key connected from somewhere else (another phone, or this
+                        // phone again after a quick restart). Wait, then try once more; give up
+                        // only if it keeps happening, so two phones never fight every few seconds.
+                        val now = System.currentTimeMillis()
+                        replacedAt.add(now)
+                        replacedAt.removeAll { now - it > 10 * 60_000 }
+                        if (replacedAt.size >= 3) {
+                            wanted = false
+                            ws = null
+                            ActivityLog.add("This key keeps connecting from another phone — stopped here")
+                            setStatus("another phone is using this account — sign in with a different user, then Start again", false)
+                            return
+                        }
+                        ActivityLog.add("Connection taken over by the same key — retrying in 30 s")
+                        setStatus("reconnecting in 30s…", false)
+                        reconnector.schedule({ if (wanted) connect() }, 30, TimeUnit.SECONDS)
                         return
                     }
                     ActivityLog.add("Relay closed ($code ${reason.take(40)})")

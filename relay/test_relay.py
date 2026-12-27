@@ -36,10 +36,21 @@ async def main():
         async with s.get(f"{BASE}/admin") as r:
             assert r.status == 200 and "Phone MCP users" in await r.text()
 
-        async with s.post(f"{BASE}/api/login", json={"name": "ALI", "key": ali}) as r:
-            assert r.status == 200 and (await r.json())["name"] == "Ali", r.status
-        async with s.post(f"{BASE}/api/login", json={"name": "admin", "key": ali}) as r:
+        async with s.post(f"{BASE}/api/login", json={"name": "ALI", "password": "1234"}) as r:
+            j = await r.json()
+            assert r.status == 200 and j["name"] == "Ali" and j["key"] == ali and j["pw_default"], j
+        async with s.post(f"{BASE}/api/login", json={"name": "Ali", "password": "nope"}) as r:
             assert r.status == 401, r.status
+        async with s.post(f"{BASE}/api/password", json={"name": "Ali", "old": "1234", "new": "sunny7"}) as r:
+            assert r.status == 200, await r.text()
+        async with s.post(f"{BASE}/api/login", json={"name": "Ali", "password": "1234"}) as r:
+            assert r.status == 401, r.status
+        async with s.post(f"{BASE}/api/login", json={"name": "Ali", "password": "sunny7"}) as r:
+            assert r.status == 200 and (await r.json())["key"] == ali
+        async with s.post(f"{BASE}/api/users/{ali}/reset", headers=h) as r:
+            assert r.status == 200
+        async with s.post(f"{BASE}/api/login", json={"name": "Ali", "password": "1234"}) as r:
+            assert r.status == 200
 
         r1, r2 = asyncio.Event(), asyncio.Event()
         p1 = asyncio.create_task(fake_phone(ADMIN, "admin-phone", r1))

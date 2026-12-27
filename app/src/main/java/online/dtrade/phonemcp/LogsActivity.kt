@@ -37,7 +37,7 @@ private fun Activity.text(s: String, size: Float = 14f, color: String = "#FFFFFF
     TextView(this).apply {
         text = s
         textSize = size
-        setTextColor(Color.parseColor(color))
+        setTextColor(Ui.color(color))
         if (bold) typeface = Typeface.DEFAULT_BOLD
     }
 
@@ -50,7 +50,7 @@ private fun Activity.btn(s: String, onClick: () -> Unit) = Button(this).apply {
 private fun Activity.card(): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL
     setPadding(dp(14), dp(12), dp(14), dp(12))
-    background = GradientDrawable().apply { cornerRadius = dp(10).toFloat(); setColor(Color.parseColor(CARD)) }
+    background = GradientDrawable().apply { cornerRadius = dp(20).toFloat(); setColor(Ui.color(CARD)) }
     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         .apply { setMargins(0, dp(6), 0, dp(6)) }
 }
@@ -89,7 +89,8 @@ class LogsActivity : SecureActivity() {
                 .setPositiveButton("Delete") { _, _ -> RunLog.deleteAll(); render() }
                 .setNegativeButton("Cancel", null).show()
         })
-        setContentView(ScrollView(this).apply { setBackgroundColor(Color.parseColor(BG)); addView(col) })
+        Ui.styleTree(col); Ui.lightBars(this)
+        setContentView(ScrollView(this).apply { setBackgroundColor(Ui.color(BG)); addView(col) })
     }
 
     override fun onResume() {
@@ -160,7 +161,7 @@ class RunActivity : SecureActivity() {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(16), dp(12), 0)
-            setBackgroundColor(Color.parseColor(BG))
+            setBackgroundColor(Ui.color(BG))
         }
         header = text("", 14f, "#D0D6DC")
         col.addView(header)
@@ -186,6 +187,7 @@ class RunActivity : SecureActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         col.addView(lv)
+        Ui.styleTree(col); Ui.lightBars(this)
         setContentView(col)
         reload()
     }
@@ -261,7 +263,7 @@ class RunActivity : SecureActivity() {
             setBackgroundColor(Color.BLACK)
         }
         col.addView(text("#${e.optInt("n")} ${e.optString("tool")} ${e.optJSONObject("args") ?: ""}", 12f, "#D0D6DC")
-            .apply { setPadding(dp(8), dp(8), dp(8), dp(4)) })
+            .apply { setPadding(dp(8), dp(8), dp(8), dp(4)); setTextColor(Color.LTGRAY) })
         col.addView(ImageView(this).apply {
             setImageBitmap(bmp)
             adjustViewBounds = true
@@ -320,10 +322,10 @@ class RunActivity : SecureActivity() {
                         .joinToString(" ") { "$it=${a.opt(it)}" }
                 } ?: ""
                 h.title.text = "#${e.optInt("n")}  $time  ${e.optString("tool")}  $args"
-                h.title.setTextColor(Color.parseColor(if (isErr) "#FF7675" else "#FFFFFF"))
+                h.title.setTextColor(Ui.color(if (isErr) "#FF7675" else "#FFFFFF"))
             } else {
                 h.title.text = "#${e.optInt("n")}  $time  ${kind.uppercase(Locale.US)}"
-                h.title.setTextColor(Color.parseColor(when (kind) {
+                h.title.setTextColor(Ui.color(when (kind) {
                     "summary" -> "#74B9FF"
                     "issue" -> "#FF7675"
                     "improvement" -> "#FDCB6E"
@@ -346,7 +348,7 @@ class RunActivity : SecureActivity() {
                 h.img.setImageDrawable(null)
                 h.img.setOnClickListener(null)
             }
-            row.setBackgroundColor(Color.parseColor(if (position % 2 == 0) BG else "#141A20"))
+            row.setBackgroundColor(Ui.color(if (position % 2 == 0) BG else "#141A20"))
             return row
         }
     }

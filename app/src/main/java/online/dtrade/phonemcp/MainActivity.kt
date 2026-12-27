@@ -51,9 +51,11 @@ class MainActivity : SecureActivity() {
     private fun label(text: String, size: Float = 15f, bold: Boolean = false) = TextView(this).apply {
         this.text = text
         textSize = size
-        setTextColor(Color.WHITE)
+        setTextColor(Ui.TEXT)
         if (bold) typeface = Typeface.DEFAULT_BOLD
-        setPadding(0, dp(6), 0, dp(6))
+        if (bold && size in 16f..20f) tag = Ui.HEADER
+        setPadding(0, dp(4), 0, dp(4))
+        setLineSpacing(0f, 1.1f)
     }
 
     private fun button(text: String, onClick: () -> Unit) = Button(this).apply {
@@ -68,14 +70,11 @@ class MainActivity : SecureActivity() {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(24), dp(18), dp(24))
-            setBackgroundColor(Color.parseColor("#101418"))
         }
 
-        col.addView(label("Phone MCP", 26f, true))
-        col.addView(label("Lets Claude see and control this phone. by Diaz", 13f).apply { setTextColor(Color.LTGRAY) })
 
         col.addView(label("Account", 17f, true))
-        accountView = label("", 13f).apply { setTextColor(Color.LTGRAY) }
+        accountView = label("", 13f).apply { setTextColor(Ui.MUTED) }
         col.addView(accountView)
         val accountRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         accountRow.addView(button("Change password") { LoginActivity.showChangePassword(this) })
@@ -86,18 +85,18 @@ class MainActivity : SecureActivity() {
         col.addView(accountRow)
 
         col.addView(label("Statistics", 17f, true))
-        statsView = label("", 13f).apply { setTextColor(Color.parseColor("#9FD5A8")) }
+        statsView = label("", 13f).apply { setTextColor(Ui.GREEN) }
         col.addView(statsView)
         col.addView(button("Open statistics (per run, per day, per task, per tool)") {
             startActivity(Intent(this, StatsActivity::class.java))
         })
 
         col.addView(label("App updates", 17f, true))
-        updateView = label("Installed version ${Updater.installedVersion(this)}", 13f).apply { setTextColor(Color.LTGRAY) }
+        updateView = label("Installed version ${Updater.installedVersion(this)}", 13f).apply { setTextColor(Ui.MUTED) }
         col.addView(updateView)
         val updRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         updRow.addView(button("Check for updates") { checkForUpdate(manual = true) })
-        installBtn = button("Update now") { startUpdate() }.apply { visibility = View.GONE }
+        installBtn = button("Update now") { startUpdate() }.apply { visibility = View.GONE; tag = Ui.PRIMARY }
         updRow.addView(installBtn)
         col.addView(updRow)
         autoBtn = button("") {
@@ -107,12 +106,12 @@ class MainActivity : SecureActivity() {
         col.addView(autoBtn)
         col.addView(label("Updates come from the releases of github.com/${Updater.REPO}. Android asks you to confirm the install; " +
             "the first time, allow \"Install unknown apps\" for Phone MCP. A running server starts again by itself after the update.", 12f)
-            .apply { setTextColor(Color.LTGRAY) })
+            .apply { setTextColor(Ui.MUTED) })
 
         col.addView(label("Claude control & logs", 17f, true))
         controlState = label("")
         col.addView(controlState)
-        stopBtn = button("") { Control.toggle(); refresh() }
+        stopBtn = button("") { Control.toggle(); refresh() }.apply { tag = Ui.DANGER }
         col.addView(stopBtn)
         col.addView(button("Open run logs (actions, screenshots, summaries)") {
             startActivity(Intent(this, LogsActivity::class.java))
@@ -125,7 +124,7 @@ class MainActivity : SecureActivity() {
         }
         col.addView(floatBtn)
         col.addView(label("Floating button: tap to stop or resume Claude, hold to open the logs, drag to move it. " +
-                "It needs control permission (step 1) to be on.", 12f).apply { setTextColor(Color.LTGRAY) })
+                "It needs control permission (step 1) to be on.", 12f).apply { setTextColor(Ui.MUTED) })
 
         col.addView(label("1. Control permission", 17f, true))
         controlStatus = label("")
@@ -134,7 +133,7 @@ class MainActivity : SecureActivity() {
             startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         col.addView(label("If the switch is greyed out: App info → ⋮ → Allow restricted settings, then try again.", 12f)
-            .apply { setTextColor(Color.LTGRAY) })
+            .apply { setTextColor(Ui.MUTED) })
         col.addView(button("Open app info") {
             startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:$packageName")))
@@ -150,42 +149,33 @@ class MainActivity : SecureActivity() {
         })
 
         col.addView(label("3. Your server (fixed address)", 17f, true))
-        col.addView(label("Fill both to use your own relay, e.g. https://phone.d-trade.online. Leave empty to use a free Cloudflare address that changes on every restart.", 12f)
-            .apply { setTextColor(Color.LTGRAY) })
+        col.addView(label("Your relay, e.g. https://phone.d-trade.online. Leave the key empty to use a free Cloudflare address that changes on every restart.", 12f)
+            .apply { setTextColor(Ui.MUTED) })
         urlInput = EditText(this).apply {
             hint = "https://phone.d-trade.online"
             setText(AppSettings.relayUrl(this@MainActivity))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+            setTextColor(Ui.TEXT); setHintTextColor(Ui.HINT)
+            setSingleLine()
         }
         keyInput = EditText(this).apply {
-            hint = "Relay key (from the server setup)"
+            hint = "Admin key (RELAY_KEY on the server)"
             setText(AppSettings.relayKey(this@MainActivity))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+            setTextColor(Ui.TEXT); setHintTextColor(Ui.HINT)
+            setSingleLine()
         }
         col.addView(urlInput)
         col.addView(keyInput)
-        lockedView = label("", 12f).apply { setTextColor(Color.parseColor("#F5C26B")) }
+        lockedView = label("", 13f).apply { setTextColor(Ui.color("#F5C26B")) }
         col.addView(lockedView)
-        unlinkBtn = button("Remove server user from this phone (local admin only)") {
-            AppSettings.setLockedUser(this, "")
-            AppSettings.setRelay(this, AppSettings.relayUrl(this), "")
-            if (ServerService.running) ServerService.stop(this)
-            Toast.makeText(this, "Server user removed. The key is cleared.", Toast.LENGTH_LONG).show()
-            refresh()
-        }
-        col.addView(unlinkBtn)
         saveRelayBtn = button("Save server settings") {
-            if (AppSettings.lockedUser(this).isNotEmpty()) return@button
+            if (AppSettings.serverUser(this).isNotEmpty()) return@button
             AppSettings.setRelay(this, urlInput.text.toString(), keyInput.text.toString())
-            if (ServerService.running) {
-                ServerService.stop(this)
-                handler.postDelayed({ ServerService.start(this) }, 800)
-            }
+            ServerService.restartIfRunning(this)
             Toast.makeText(this, if (AppSettings.relayMode(this)) "Using your server" else "Using Cloudflare quick tunnel",
                 Toast.LENGTH_SHORT).show()
-        }
+        }.apply { tag = Ui.PRIMARY }
         col.addView(saveRelayBtn)
 
         col.addView(label("4. Server", 17f, true))
@@ -195,14 +185,15 @@ class MainActivity : SecureActivity() {
             if (ServerService.running) ServerService.stop(this) else ServerService.start(this)
             handler.postDelayed({ refresh() }, 300)
         }
+        startStop.tag = Ui.PRIMARY
         col.addView(startStop)
 
         col.addView(label("Connector URL (add it in Claude → Settings → Connectors → Add custom connector):", 13f)
-            .apply { setTextColor(Color.LTGRAY) })
+            .apply { setTextColor(Ui.MUTED) })
         urlView = label("—", 14f).apply {
             setTextIsSelectable(true)
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.parseColor("#7FDBFF"))
+            setTextColor(Ui.color("#7FDBFF"))
         }
         col.addView(urlView)
         copyBtn = button("Copy URL") {
@@ -212,7 +203,7 @@ class MainActivity : SecureActivity() {
         }
         col.addView(copyBtn)
         col.addView(label("With the Cloudflare option the address changes each time the server starts. With your own server it stays the same. " +
-                "Keep the URL private: it contains your secret key.", 12f).apply { setTextColor(Color.LTGRAY) })
+                "Keep the URL private: it contains your secret key.", 12f).apply { setTextColor(Ui.MUTED) })
         newKeyBtn = button("Make a new secret key") {
             AppSettings.newSecret(this)
             if (ServerService.running) {
@@ -226,14 +217,19 @@ class MainActivity : SecureActivity() {
         col.addView(label("Activity", 17f, true))
         logView = label("", 12f).apply {
             typeface = Typeface.MONOSPACE
-            setTextColor(Color.LTGRAY)
+            setTextColor(Ui.MUTED)
             gravity = Gravity.START
         }
         col.addView(logView)
 
+        heroView = Ui.hero(this, "📱", "Phone MCP", "Let Claude help out on this phone · by Diaz")
+        val page = Ui.intoCards(this, col, listOf(heroView))
+        Ui.styleTree(page)
+        Ui.lightBars(this)
         setContentView(ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#101418"))
-            addView(col)
+            setBackgroundColor(Ui.BG)
+            isFillViewport = true
+            addView(page)
         })
 
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -258,23 +254,25 @@ class MainActivity : SecureActivity() {
     private lateinit var urlInput: EditText
     private lateinit var keyInput: EditText
     private lateinit var lockedView: TextView
-    private lateinit var unlinkBtn: Button
+    private lateinit var heroView: LinearLayout
     private lateinit var saveRelayBtn: Button
     private lateinit var newKeyBtn: Button
 
     private fun refresh() {
-        val lockedUser = AppSettings.lockedUser(this)
-        val locked = lockedUser.isNotEmpty()
-        urlInput.isEnabled = !locked
-        keyInput.isEnabled = !locked
-        saveRelayBtn.visibility = if (locked) View.GONE else View.VISIBLE
-        if (locked && keyInput.text.toString() != AppSettings.relayKey(this)) {
-            keyInput.setText(AppSettings.relayKey(this)); urlInput.setText(AppSettings.relayUrl(this))
-        }
-        lockedView.text = if (locked) "🔒 Assigned to server user \"$lockedUser\". The key can't be changed here." else ""
-        lockedView.visibility = if (locked) View.VISIBLE else View.GONE
-        newKeyBtn.visibility = if (locked) View.GONE else View.VISIBLE
-        unlinkBtn.visibility = if (locked && Auth.role == "admin" && Auth.user != null) View.VISIBLE else View.GONE
+        val serverUser = AppSettings.serverUser(this)
+        val isServerUser = serverUser.isNotEmpty()
+        urlInput.isEnabled = !isServerUser
+        keyInput.visibility = if (isServerUser) View.GONE else View.VISIBLE
+        saveRelayBtn.visibility = if (isServerUser) View.GONE else View.VISIBLE
+        newKeyBtn.visibility = if (isServerUser) View.GONE else View.VISIBLE
+        lockedView.text = if (isServerUser) "🔒 Using $serverUser's key from the server. It can't be changed here — " +
+            "sign in as admin to use the admin key." else ""
+        lockedView.visibility = if (isServerUser) View.VISIBLE else View.GONE
+        stopBtn.tag = if (Control.stopped) Ui.PRIMARY else Ui.DANGER
+        Ui.styleButton(stopBtn)
+        val first = (Auth.user ?: "there").replaceFirstChar { it.uppercase() }
+        ((heroView.getChildAt(1) as LinearLayout).getChildAt(0) as TextView).text = "Hi, $first 👋"
+
         val controlOn = PhoneAccessibilityService.instance != null
         controlStatus.text = if (controlOn) "✅ On" else "❌ Off — turn on \"Phone MCP control\" under Downloaded/Installed apps"
 
@@ -309,7 +307,8 @@ class MainActivity : SecureActivity() {
             checkForUpdate(manual = false)
         }
 
-        accountView.text = "Signed in as ${Auth.user ?: "-"}. Locks after ${Auth.AUTO_LOCK_MS / 60000} minutes away."
+        accountView.text = "Signed in as ${Auth.user ?: "-"}" + (if (Auth.role == "server") " (server user)" else " (local admin)") +
+            ". Locks after ${Auth.AUTO_LOCK_MS / 60000} minutes away."
         if (System.currentTimeMillis() - statsAt > 30_000) {
             statsAt = System.currentTimeMillis()
             Thread {

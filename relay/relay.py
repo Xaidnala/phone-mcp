@@ -12,6 +12,7 @@ RELAY_KEY (from .env) is the admin key: it opens /admin and also works as the
 phone key of the built-in "admin" user.
 """
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -56,6 +57,35 @@ def save_users():
     tmp = USERS_FILE.with_suffix(".tmp")
     tmp.write_text(json.dumps(users, indent=1))
     tmp.replace(USERS_FILE)
+
+
+DEFAULT_PASSWORD = "1234"
+
+
+def hash_pw(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 100_000).hex()
+
+
+def set_password(u: dict, password: str):
+    salt = secrets.token_hex(16)
+    u["pw_salt"] = salt
+    u["pw_hash"] = hash_pw(password, salt)
+    u["pw_default"] = password == DEFAULT_PASSWORD
+
+
+def check_password(u: dict, password: str) -> bool:
+    if "pw_hash" not in u:  # users made before passwords existed
+        return secrets.compare_digest(password, DEFAULT_PASSWORD)
+    return secrets.compare_digest(hash_pw(password, u["pw_salt"]), u["pw_hash"])
+
+
+def find_user(name: str):
+    """Returns (key, user) for a user name (case-insensitive), or (None, None)."""
+    n = name.strip().lower()
+    for key, u in users.items():
+        if u["name"].lower() == n:
+            return key, u
+    return None, None
 
 
 def user_for_key(k: str):
@@ -176,6 +206,7 @@ def user_row(key: str, name: str, created):
         "online": p is not None and not p["ws"].closed,
         "connected_for_s": int(time.time() - p["since"]) if p else 0,
         "builtin": name == "admin" and key == ADMIN_KEY,
+        "pw_default": users.get(key, {}).get("pw_default", True),
     }
 
 
@@ -201,24 +232,52 @@ async def api_create(request: web.Request):
         return web.json_response({"error": "That name is already used."}, status=400)
     key = secrets.token_urlsafe(24)
     users[key] = {"name": name, "created": time.time()}
+    set_password(users[key], DEFAULT_PASSWORD)
     save_users()
     log.info("user created: %s", name)
     return web.json_response({"name": name, "key": key})
 
 
 async def api_login(request: web.Request):
-    """Phone app sign-in for a server user: name + key must match."""
+    """Phone app sign-in for a server user: name + password. Returns the user's key."""
     try:
         data = await request.json()
     except Exception:
         data = {}
-    name = str(data.get("name", "")).strip()
-    key = str(data.get("key", "")).strip()
-    owner = user_for_key(key)
-    if owner is None or owner.lower() != name.lower():
+    key, u = find_user(str(data.get("name", "")))
+    if u is None or not check_password(u, str(data.get("password", ""))):
         await asyncio.sleep(1)  # slow down guessing
-        return web.json_response({"error": "wrong name or key"}, status=401)
-    return web.json_response({"name": owner})
+        return web.json_response({"error": "wrong name or password"}, status=401)
+    return web.json_response({"name": u["name"], "key": key, "pw_default": u.get("pw_default", "pw_hash" not in u)})
+
+
+async def api_password(request: web.Request):
+    """A server user changes their own password (needs the current one)."""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    key, u = find_user(str(data.get("name", "")))
+    if u is None or not check_password(u, str(data.get("old", ""))):
+        await asyncio.sleep(1)
+        return web.json_response({"error": "The current password is wrong."}, status=401)
+    new = str(data.get("new", ""))
+    if len(new) < 4:
+        return web.json_response({"error": "The new password must have at least 4 characters."}, status=400)
+    set_password(u, new)
+    save_users()
+    return web.json_response({"ok": True})
+
+
+async def api_reset(request: web.Request):
+    if not is_admin(request):
+        return web.json_response({"error": "admin key required"}, status=401)
+    u = users.get(request.match_info.get("key", ""))
+    if u is None:
+        return web.json_response({"error": "No such user."}, status=404)
+    set_password(u, DEFAULT_PASSWORD)
+    save_users()
+    return web.json_response({"ok": True})
 
 
 async def api_delete(request: web.Request):
@@ -258,7 +317,7 @@ ADMIN_HTML = """<!DOCTYPE html>
  .hidden{display:none}
 </style></head><body><main>
 <h1>Phone MCP users</h1>
-<p class="sub">Each user gets a permanent key for their phone and their Claude connector. Keys can't be changed — only deleted.</p>
+<p class="sub">Each user signs in to the Phone MCP app with their name and password (new users start with <b>1234</b>). Their permanent key comes from the server: it can't be changed — only deleted with the user.</p>
 
 <div id="login" class="card">
  <div class="row"><input id="adminKey" type="password" placeholder="Admin key (RELAY_KEY from .env)" autocomplete="current-password">
@@ -309,11 +368,13 @@ async function load() {
     return `<div class="user">
       <div><span class="dot ${u.online ? "on" : ""}"></span><span class="name">${esc(u.name)}</span>
       <span class="meta"> · ${u.online ? "phone online " + ago(u.connected_for_s) : "phone offline"}${u.builtin ? " · built-in (key is in .env)" : ""}</span></div>
-      <div class="meta">Phone app → Server URL <b>${esc(host)}</b>, Key:</div><code>${esc(u.key)}</code>
+      <div class="meta">${u.builtin ? "Phone app: sign in as the local admin, key below in Settings" : "Phone app sign-in: <b>" + esc(u.name) + "</b> · password " + (u.pw_default ? "<b>1234</b> (default)" : "changed by user")}</div>
+      <div class="meta">Key (permanent):</div><code>${esc(u.key)}</code>
       <div class="meta">Claude connector URL:</div><code>${esc(conn)}</code>
       <div class="btns">
         <button class="ghost" onclick='copy(${JSON.stringify(u.key)}, this)'>Copy key</button>
         <button class="ghost" onclick='copy(${JSON.stringify(conn)}, this)'>Copy connector URL</button>
+        ${u.builtin ? "" : `<button class="ghost" onclick='resetPw(${JSON.stringify(u.key)}, ${JSON.stringify(u.name)})'>Reset password to 1234</button>`}
         ${u.builtin ? "" : `<button class="danger" onclick='del(${JSON.stringify(u.key)}, ${JSON.stringify(u.name)})'>Delete</button>`}
       </div></div>`;
   }).join("");
@@ -323,6 +384,11 @@ async function createUser() {
   const name = $("newName").value.trim();
   try { await api("/api/users", {method: "POST", body: JSON.stringify({name})}); $("newName").value = ""; await load(); }
   catch (e) { $("createErr").textContent = e.message; }
+}
+async function resetPw(key, name) {
+  if (!confirm("Reset " + name + "'s password to 1234?")) return;
+  try { await api("/api/users/" + encodeURIComponent(key) + "/reset", {method: "POST"}); await load(); }
+  catch (e) { alert(e.message); }
 }
 async function del(key, name) {
   if (!confirm("Delete " + name + "? Their phone and Claude connector stop working at once. This can't be undone.")) return;
@@ -354,6 +420,8 @@ def main():
     app.router.add_get("/api/users", api_users)
     app.router.add_post("/api/users", api_create)
     app.router.add_post("/api/login", api_login)
+    app.router.add_post("/api/password", api_password)
+    app.router.add_post("/api/users/{key}/reset", api_reset)
     app.router.add_delete("/api/users/{key}", api_delete)
     app.router.add_route("*", "/{key}/mcp", mcp)
     app.router.add_route("*", "/{key}/mcp/", mcp)

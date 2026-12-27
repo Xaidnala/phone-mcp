@@ -3,9 +3,7 @@ package online.dtrade.phonemcp
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
-import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -16,6 +14,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,7 +24,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-/** The sign-in page shown over any locked screen of the app. */
+/**
+ * The sign-in page shown over any locked screen of the app.
+ *
+ * Two kinds of account:
+ *  - the local admin (stored on this phone), which uses the admin key from Settings;
+ *  - server users (created on the relay's /admin page): name + password (new users start
+ *    with 1234). The relay answers with that user's permanent key, which the phone then
+ *    connects with. Each account keeps its own key, so switching users never mixes them up.
+ */
 class LoginActivity : Activity() {
 
     private lateinit var userInput: EditText
@@ -34,51 +41,55 @@ class LoginActivity : Activity() {
     private lateinit var message: TextView
     private lateinit var signIn: Button
 
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int) = Ui.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Keep the login page and what is behind it out of screenshots and the recents preview.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         Auth.ensureAdmin(this)
+        Ui.lightBars(this)
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(28), dp(80), dp(28), dp(28))
-            setBackgroundColor(Color.parseColor("#101418"))
+            setPadding(dp(22), dp(48), dp(22), dp(28))
+            setBackgroundColor(Ui.BG)
         }
         col.addView(TextView(this).apply {
-            text = "Phone MCP"
-            textSize = 30f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            text = "📱"
+            textSize = 46f
+            gravity = Gravity.CENTER
+            background = Ui.rounded(Ui.SUN_SOFT, 48, this@LoginActivity)
+            layoutParams = LinearLayout.LayoutParams(dp(96), dp(96)).apply { gravity = Gravity.CENTER_HORIZONTAL }
         })
         col.addView(TextView(this).apply {
-            text = "Sign in to manage the server, logs and statistics"
-            textSize = 14f
-            setTextColor(Color.parseColor("#AAB4BE"))
-            setPadding(0, dp(6), 0, dp(28))
+            text = "Welcome back!"
+            textSize = 28f
+            gravity = Gravity.CENTER
+            setTextColor(Ui.TEXT)
+            typeface = Typeface.create("sans-serif-black", Typeface.NORMAL)
+            setPadding(0, dp(16), 0, dp(4))
+        })
+        col.addView(TextView(this).apply {
+            text = "Sign in to Phone MCP"
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Ui.MUTED)
+            setPadding(0, 0, 0, dp(20))
         })
 
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(18))
-            background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(Color.parseColor("#1B232B")) }
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        card.addView(label("Username"))
+        val card = Ui.card(this)
+        card.addView(label("Your name"))
         userInput = EditText(this).apply {
-            setText(AppSettings.lockedUser(this@LoginActivity).ifEmpty { Auth.DEFAULT_USER })
+            setText(AppSettings.serverUser(this@LoginActivity).ifEmpty { Auth.DEFAULT_USER })
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            setTextColor(Color.WHITE)
             setSingleLine()
         }
         card.addView(userInput)
-        card.addView(label("Password (or your key, for a server user)"))
+        card.addView(label("Password"))
         passInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setTextColor(Color.WHITE)
+            hint = "New users start with 1234"
             setSingleLine()
             imeOptions = EditorInfo.IME_ACTION_DONE
             setOnEditorActionListener { _, action, ev ->
@@ -86,64 +97,61 @@ class LoginActivity : Activity() {
             }
         }
         card.addView(passInput)
-        card.addView(label("Server (for server users)"))
+        card.addView(label("Server (for family members' accounts)"))
         serverInput = EditText(this).apply {
             setText(AppSettings.relayUrl(this@LoginActivity).ifEmpty { DEFAULT_SERVER })
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            setTextColor(Color.WHITE)
-            textSize = 13f
+            textSize = 14f
             setSingleLine()
-            val locked = AppSettings.lockedUser(this@LoginActivity).isNotEmpty()
-            isEnabled = !locked
         }
         card.addView(serverInput)
         signIn = Button(this).apply {
             text = "Sign in"
-            isAllCaps = false
+            tag = Ui.PRIMARY
             setOnClickListener { submit() }
         }
-        card.addView(signIn)
+        card.addView(signIn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         message = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.parseColor("#FF7675"))
+            textSize = 14f
+            setTextColor(Ui.CORAL)
+            gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, 0)
         }
         card.addView(message)
         col.addView(card)
 
         col.addView(TextView(this).apply {
-            text = "Locks itself after ${Auth.AUTO_LOCK_MS / 60000} minutes away. " +
+            text = "🔒 Locks itself after ${Auth.AUTO_LOCK_MS / 60000} minutes away. " +
                 "The floating Stop button keeps working while the app is locked."
-            textSize = 12f
-            setTextColor(Color.parseColor("#7F8A94"))
-            setPadding(0, dp(18), 0, 0)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Ui.MUTED)
+            setPadding(dp(8), dp(16), dp(8), 0)
         })
-        setContentView(col)
+        Ui.styleTree(col)
+        setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); isFillViewport = true; addView(col) })
         passInput.requestFocus()
     }
 
     private fun label(s: String) = TextView(this).apply {
         text = s
-        textSize = 13f
-        setTextColor(Color.parseColor("#AAB4BE"))
-        setPadding(0, dp(8), 0, 0)
+        textSize = 14f
+        setTextColor(Ui.MUTED)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        setPadding(dp(2), dp(8), 0, 0)
     }
 
     private fun submit() {
         val name = userInput.text.toString().trim()
         val pass = passInput.text.toString()
-        if (name.isBlank() || pass.isEmpty()) { message.text = "Enter the username and password or key."; return }
+        if (name.isBlank() || pass.isEmpty()) { message.text = "Enter your name and password."; return }
         val left = Auth.lockoutLeft(this)
         if (left > 0) { message.text = "Too many wrong tries. Try again in ${(left + 999) / 1000} seconds."; return }
         signIn.isEnabled = false
         message.text = ""
         val server = serverInput.text.toString().trim().trimEnd('/')
         Thread {
-            val r: Auth.Result = if (Auth.isLocalUser(this, name)) {
-                Auth.login(this, name, pass)
-            } else {
-                serverLogin(server, name, pass.trim())
-            }
+            val r: Auth.Result = if (Auth.isLocalUser(this, name)) localLogin(name, pass) else serverLogin(server, name, pass)
             runOnUiThread {
                 signIn.isEnabled = true
                 when (r) {
@@ -151,7 +159,7 @@ class LoginActivity : Activity() {
                     is Auth.Result.Wrong -> {
                         passInput.setText("")
                         if (message.text.isNullOrEmpty())
-                            message.text = "Wrong username, password or key. ${r.triesLeft} tries left."
+                            message.text = "Wrong name or password. ${r.triesLeft} tries left."
                     }
                     is Auth.Result.Locked -> {
                         passInput.setText("")
@@ -162,39 +170,53 @@ class LoginActivity : Activity() {
         }.start()
     }
 
-    /** Checks a server user's name and key with the relay; on success the key is locked on this phone. */
-    private fun serverLogin(server: String, name: String, key: String): Auth.Result {
-        val locked = AppSettings.lockedUser(this)
-        if (locked.isNotEmpty() && !locked.equals(name, ignoreCase = true)) {
-            runOnUiThread { message.text = "This phone is assigned to $locked. Only that user (or the local admin) can sign in." }
-            return Auth.Result.Wrong(0)
+    /** The local admin: the phone goes back to the admin's own key. */
+    private fun localLogin(name: String, pass: String): Auth.Result {
+        val r = Auth.login(this, name, pass)
+        if (r is Auth.Result.Ok && AppSettings.serverUser(this).isNotEmpty()) {
+            AppSettings.clearServerSession(this)
+            runOnUiThread { ServerService.restartIfRunning(this) }
         }
+        return r
+    }
+
+    /** A server user: the relay checks name + password and returns that user's key. */
+    private fun serverLogin(server: String, name: String, pass: String): Auth.Result {
         if (!server.startsWith("https://") && !server.startsWith("http://")) {
             runOnUiThread { message.text = "Enter the server address, e.g. $DEFAULT_SERVER" }
             return Auth.Result.Wrong(0)
         }
         return try {
-            val body = JSONObject().put("name", name).put("key", key).toString()
+            val body = JSONObject().put("name", name).put("password", pass).toString()
                 .toRequestBody("application/json".toMediaType())
             val req = Request.Builder().url("$server/api/login").post(body).build()
             OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build().newCall(req).execute().use { resp ->
-                if (resp.code == 200) {
-                    val canonical = JSONObject(resp.body?.string() ?: "{}").optString("name", name)
-                    val keyChanged = AppSettings.relayKey(this) != key || AppSettings.relayUrl(this) != server
-                    AppSettings.setRelay(this, server, key)
-                    AppSettings.setLockedUser(this, canonical)
-                    Auth.serverSignedIn(this, canonical)
-                    if (keyChanged && ServerService.running) {
-                        ServerService.stop(this)
-                        Thread.sleep(800)
-                        ServerService.start(this)
+                when (resp.code) {
+                    200 -> {
+                        val j = JSONObject(resp.body?.string() ?: "{}")
+                        val canonical = j.optString("name", name)
+                        val key = j.optString("key")
+                        if (key.isEmpty()) {
+                            runOnUiThread { message.text = "The server didn't send a key. Update the relay." }
+                            return Auth.Result.Wrong(0)
+                        }
+                        val changed = AppSettings.serverUser(this) != canonical || AppSettings.serverKey(this) != key ||
+                            AppSettings.relayUrl(this) != server
+                        AppSettings.setRelayUrl(this, server)
+                        AppSettings.setServerSession(this, canonical, key)
+                        Auth.serverSignedIn(this, canonical)
+                        if (changed) runOnUiThread { ServerService.restartIfRunning(this) }
+                        if (j.optBoolean("pw_default")) runOnUiThread {
+                            Toast.makeText(this, "Tip: you're still using the default password 1234. Change it on the main screen.",
+                                Toast.LENGTH_LONG).show()
+                        }
+                        Auth.Result.Ok
                     }
-                    Auth.Result.Ok
-                } else if (resp.code == 401 || resp.code == 403) {
-                    Auth.serverFailed(this, name)
-                } else {
-                    runOnUiThread { message.text = "The server answered HTTP ${resp.code}. Is the relay up to date?" }
-                    Auth.Result.Wrong(0)
+                    401, 403 -> Auth.serverFailed(this, name)
+                    else -> {
+                        runOnUiThread { message.text = "The server answered HTTP ${resp.code}. Is the relay up to date?" }
+                        Auth.Result.Wrong(0)
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -212,9 +234,9 @@ class LoginActivity : Activity() {
     companion object {
         const val DEFAULT_SERVER = "https://phone.d-trade.online"
 
-        /** Dialog to change the signed-in user's password. */
+        /** Dialog to change the signed-in user's password (on the phone, or on the server for server users). */
         fun showChangePassword(ctx: Context) {
-            val dp = { v: Int -> (v * ctx.resources.displayMetrics.density).toInt() }
+            val dp = { v: Int -> Ui.dp(ctx, v) }
             val col = LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(20), dp(8), dp(20), 0)
@@ -228,15 +250,34 @@ class LoginActivity : Activity() {
             val new1 = field("New password")
             val new2 = field("New password again")
             col.addView(old); col.addView(new1); col.addView(new2)
+            Ui.styleTree(col)
             AlertDialog.Builder(ctx)
                 .setTitle("Change password for ${Auth.user ?: "-"}")
                 .setView(col)
                 .setPositiveButton("Change") { _, _ ->
-                    val err = when {
-                        new1.text.toString() != new2.text.toString() -> "The new passwords do not match."
-                        else -> Auth.changePassword(ctx, old.text.toString(), new1.text.toString())
+                    val o = old.text.toString(); val n = new1.text.toString()
+                    if (n != new2.text.toString()) {
+                        Toast.makeText(ctx, "The new passwords do not match.", Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
                     }
-                    Toast.makeText(ctx, err ?: "Password changed", Toast.LENGTH_LONG).show()
+                    if (Auth.role != "server") {
+                        Toast.makeText(ctx, Auth.changePassword(ctx, o, n) ?: "Password changed", Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
+                    }
+                    val name = Auth.user ?: return@setPositiveButton
+                    val server = AppSettings.relayUrl(ctx)
+                    Thread {
+                        val msg = try {
+                            val body = JSONObject().put("name", name).put("old", o).put("new", n).toString()
+                                .toRequestBody("application/json".toMediaType())
+                            val req = Request.Builder().url("$server/api/password").post(body).build()
+                            OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build().newCall(req).execute().use { r ->
+                                if (r.code == 200) "Password changed"
+                                else JSONObject(r.body?.string() ?: "{}").optString("error", "HTTP ${r.code}")
+                            }
+                        } catch (e: Exception) { "Can't reach the server: ${e.message}" }
+                        (ctx as? Activity)?.runOnUiThread { Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show() }
+                    }.start()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()

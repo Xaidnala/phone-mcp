@@ -35,10 +35,32 @@ object AppSettings {
     fun setRelay(ctx: Context, url: String, key: String) {
         prefs(ctx).edit().putString("relay_url", url.trim()).putString("relay_key", key.trim()).apply()
     }
-    /** Name of the server user whose key is locked on this phone, or "" when none. */
-    fun lockedUser(ctx: Context): String = prefs(ctx).getString("locked_user", "") ?: ""
-    fun setLockedUser(ctx: Context, name: String) { prefs(ctx).edit().putString("locked_user", name).apply() }
-    fun relayMode(ctx: Context) = relayUrl(ctx).isNotEmpty() && relayKey(ctx).isNotEmpty()
+    fun setRelayUrl(ctx: Context, url: String) { prefs(ctx).edit().putString("relay_url", url.trim().trimEnd('/')).apply() }
+
+    // Each account has its own key. relay_key is the local admin's key (typed in Settings);
+    // a server user's key comes from the relay at sign-in and is kept separately, so
+    // switching users never overwrites the admin key.
+    /** Server user currently signed in on this phone ("" = the local admin). */
+    fun serverUser(ctx: Context): String { migrate(ctx); return prefs(ctx).getString("server_user", "") ?: "" }
+    fun serverKey(ctx: Context): String = prefs(ctx).getString("server_key", "") ?: ""
+    fun setServerSession(ctx: Context, name: String, key: String) {
+        prefs(ctx).edit().putString("server_user", name).putString("server_key", key).apply()
+    }
+    fun clearServerSession(ctx: Context) {
+        prefs(ctx).edit().remove("server_user").remove("server_key").apply()
+    }
+    /** The key the phone connects with: the signed-in server user's, else the admin's. */
+    fun activeKey(ctx: Context): String = if (serverUser(ctx).isNotEmpty()) serverKey(ctx) else relayKey(ctx)
+    fun relayMode(ctx: Context) = relayUrl(ctx).isNotEmpty() && activeKey(ctx).isNotEmpty()
+
+    /** 1.0.11 stored a server user's key over the admin key ("locked_user"); move it to its own slot. */
+    private fun migrate(ctx: Context) {
+        val p = prefs(ctx)
+        val old = p.getString("locked_user", "") ?: ""
+        if (old.isEmpty()) return
+        p.edit().putString("server_user", old).putString("server_key", p.getString("relay_key", "") ?: "")
+            .putString("relay_key", "").remove("locked_user").apply()
+    }
 
     fun floatingButton(ctx: Context) = prefs(ctx).getBoolean("floating_button", true)
     fun setFloatingButton(ctx: Context, on: Boolean) {
@@ -78,6 +100,14 @@ class ServerService : Service() {
             ctx.startForegroundService(Intent(ctx, ServerService::class.java))
         }
 
+        /** Restarts a running server so it picks up a new account/key. */
+        fun restartIfRunning(ctx: Context) {
+            if (!running) return
+            val app = ctx.applicationContext
+            stop(app)
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ start(app) }, 900)
+        }
+
         fun stop(ctx: Context) {
             ctx.stopService(Intent(ctx, ServerService::class.java))
         }
@@ -97,7 +127,7 @@ class ServerService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonemcp:server").apply { acquire() }
             if (AppSettings.relayMode(this)) {
                 ActivityLog.add("Mode: my server (${AppSettings.relayUrl(this)})")
-                relay = RelayClient(AppSettings.relayUrl(this), AppSettings.relayKey(this)).also { r ->
+                relay = RelayClient(AppSettings.relayUrl(this), AppSettings.activeKey(this)).also { r ->
                     r.onChange = {
                         updateNotification(if (r.connected) "Online — Claude can connect" else r.status)
                         onChange?.invoke()
