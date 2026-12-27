@@ -16,6 +16,8 @@ import hashlib
 import json
 import logging
 import os
+import re
+import shutil
 import secrets
 import time
 from pathlib import Path
@@ -117,12 +119,22 @@ async def phone_ws(request: web.Request):
     ws = web.WebSocketResponse(heartbeat=25, max_msg_size=32 * 1024 * 1024)
     await ws.prepare(request)
 
+    device = request.query.get("device", "")[:60] or "phone"
+    takeover = request.query.get("takeover") == "1"
     old = phones.get(key)
     if old is not None and not old["ws"].closed:
-        await old["ws"].close(message=b"replaced")
+        same_device = old.get("device") == device and device != "phone"
+        if takeover or same_device or not request.query.get("device"):
+            # explicit take-over, the same phone reconnecting, or an old app version
+            await old["ws"].close(message=("taken over by " + device).encode()[:120] if takeover else b"replaced")
+        else:
+            # another phone is already running this account: don't kick it off
+            log.info("phone refused: %s already running on %s", name, old.get("device"))
+            await ws.close(message=("in use by " + old.get("device", "another phone")).encode()[:120])
+            return ws
     ip = request.headers.get("X-Forwarded-For", request.remote or "")
-    phones[key] = {"ws": ws, "since": time.time(), "ip": ip}
-    log.info("phone connected: %s from %s", name, ip)
+    phones[key] = {"ws": ws, "since": time.time(), "ip": ip, "device": device}
+    log.info("phone connected: %s (%s) from %s", name, device, ip)
 
     try:
         async for msg in ws:
@@ -190,6 +202,176 @@ async def mcp(request: web.Request):
         return web.Response(status=202)
     return web.Response(status=status, body=out.encode("utf-8"), content_type="application/json")
 
+
+
+# ---------- shared activity + run logs (per account) ----------
+# DATA_DIR/sync/<sha256(key)[:24]>/activity.jsonl
+#                                   runs/<device>__<runId>/{meta.json,log.jsonl,img/NNNN.jpg}
+
+KEEP_ACTIVITY = 1500
+KEEP_RUNS = 80
+MAX_IMG = 1_500_000
+SAFE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+
+
+def account_dir(key: str) -> Path:
+    return DATA_DIR / "sync" / hashlib.sha256(key.encode()).hexdigest()[:24]
+
+
+def req_key(request: web.Request):
+    """The account key from X-Key (or ?key=); returns (key, name) or (None, None)."""
+    k = request.headers.get("X-Key", "") or request.query.get("key", "")
+    name = user_for_key(k)
+    return (k, name) if name else (None, None)
+
+
+def safe(s: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9._-]", "_", str(s))[:80]
+    return s or "x"
+
+
+async def sync_activity_post(request: web.Request):
+    key, name = req_key(request)
+    if not key:
+        return web.json_response({"error": "bad key"}, status=401)
+    data = await request.json()
+    device = str(data.get("device", "phone"))[:60]
+    lines = data.get("lines") or []
+    d = account_dir(key)
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / "activity.jsonl"
+    with f.open("a") as out:
+        for ln in lines[-500:]:
+            out.write(json.dumps({"t": int(ln.get("t", 0)), "text": str(ln.get("text", ""))[:500], "device": device}) + "\n")
+    # trim
+    rows = f.read_text().splitlines()
+    if len(rows) > KEEP_ACTIVITY * 1.2:
+        f.write_text("\n".join(rows[-KEEP_ACTIVITY:]) + "\n")
+    return web.json_response({"ok": True})
+
+
+async def sync_activity_get(request: web.Request):
+    key, name = req_key(request)
+    if not key:
+        return web.json_response({"error": "bad key"}, status=401)
+    f = account_dir(key) / "activity.jsonl"
+    rows = []
+    if f.exists():
+        for ln in f.read_text().splitlines()[-int(request.query.get("limit", "400")):]:
+            try:
+                rows.append(json.loads(ln))
+            except ValueError:
+                pass
+    rows.sort(key=lambda r: r.get("t", 0), reverse=True)
+    return web.json_response({"lines": rows})
+
+
+async def sync_run_post(request: web.Request):
+    key, name = req_key(request)
+    if not key:
+        return web.json_response({"error": "bad key"}, status=401)
+    data = await request.json()
+    rid = safe(data.get("id", ""))
+    device = safe(data.get("device", "phone"))
+    d = account_dir(key) / "runs" / f"{device}__{rid}"
+    (d / "img").mkdir(parents=True, exist_ok=True)
+    meta = data.get("meta") or {}
+    meta["device"] = str(data.get("device", "phone"))[:60]
+    meta["id"] = rid
+    meta["synced"] = time.time()
+    (d / "meta.json").write_text(json.dumps(meta))
+    entries = data.get("entries") or []
+    (d / "log.jsonl").write_text("".join(json.dumps(e) + "\n" for e in entries[-3000:]))
+    # prune old runs
+    runs = sorted((account_dir(key) / "runs").iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+    for old in runs[KEEP_RUNS:]:
+        shutil.rmtree(old, ignore_errors=True)
+    have = sorted(p.name for p in (d / "img").glob("*.jpg"))
+    return web.json_response({"ok": True, "have_imgs": have})
+
+
+async def sync_img_put(request: web.Request):
+    key, name = req_key(request)
+    if not key:
+        return web.json_response({"error": "bad key"}, status=401)
+    device, rid, img = (request.match_info[k] for k in ("device", "run", "img"))
+    if not all(SAFE.match(x) for x in (device, rid, img)) or not img.endswith(".jpg"):
+        return web.json_response({"error": "bad name"}, status=400)
+    body = await request.read()
+    if len(body) > MAX_IMG:
+        return web.json_response({"error": "too big"}, status=413)
+    d = account_dir(key) / "runs" / f"{device}__{rid}" / "img"
+    if not d.parent.exists():
+        return web.json_response({"error": "upload the run first"}, status=404)
+    d.mkdir(exist_ok=True)
+    (d / img).write_bytes(body)
+    return web.json_response({"ok": True})
+
+
+async def sync_runs_get(request: web.Request):
+    key, name = req_key(request)
+    if not key:
+        return web.json_response({"error": "bad key"}, status=401)
+    root = account_dir(key) / "runs"
+    out = []
+    if root.exists():
+        for d in root.iterdir():
+            try:
+                m = json.loads((d / "meta.json").read_text())
+            except Exception:
+                continue
+            m["folder"] = d.name
+            out.append(m)
+    out.sort(key=lambda m: m.get("started", 0), reverse=True)
+    return web.json_response({"runs": out})
+
+
+async def sync_run_get(request: web.Request):
+    key, name = req_key(request)
+    if not key:
+        return web.json_response({"error": "bad key"}, status=401)
+    folder = request.match_info["folder"]
+    if not SAFE.match(folder.replace("__", "_")):
+        return web.json_response({"error": "bad name"}, status=400)
+    d = account_dir(key) / "runs" / folder
+    if not d.exists():
+        return web.json_response({"error": "not found"}, status=404)
+    entries = []
+    for ln in (d / "log.jsonl").read_text().splitlines():
+        try:
+            entries.append(json.loads(ln))
+        except ValueError:
+            pass
+    meta = json.loads((d / "meta.json").read_text())
+    return web.json_response({"meta": meta, "entries": entries})
+
+
+async def sync_img_get(request: web.Request):
+    key, name = req_key(request)
+    if not key:
+        return web.Response(status=401)
+    folder, img = request.match_info["folder"], request.match_info["img"]
+    if not SAFE.match(folder.replace("__", "_")) or not SAFE.match(img):
+        return web.Response(status=400)
+    f = account_dir(key) / "runs" / folder / "img" / img
+    if not f.exists():
+        return web.Response(status=404)
+    return web.FileResponse(f, headers={"Cache-Control": "private, max-age=86400"})
+
+
+async def sync_status(request: web.Request):
+    """Who is connected with this account right now (for the app's take-over check)."""
+    key, name = req_key(request)
+    if not key:
+        return web.json_response({"error": "bad key"}, status=401)
+    p = phones.get(key)
+    online = p is not None and not p["ws"].closed
+    return web.json_response({
+        "name": name,
+        "online": online,
+        "device": p["device"] if online else "",
+        "connected_for_s": int(time.time() - p["since"]) if online else 0,
+    })
 
 # ---------- status + admin ----------
 
@@ -291,6 +473,7 @@ async def api_delete(request: web.Request):
     p = phones.pop(key, None)
     if p is not None and not p["ws"].closed:
         await p["ws"].close(message=b"user deleted")
+    shutil.rmtree(account_dir(key), ignore_errors=True)
     log.info("user deleted: %s", u["name"])
     return web.json_response({"deleted": u["name"]})
 
@@ -405,6 +588,130 @@ async def admin_page(_request: web.Request):
                                  "Referrer-Policy": "no-referrer"})
 
 
+
+VIEW_HTML = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone MCP — account</title>
+<style>
+ :root{--bg:#FFF7EE;--card:#fff;--text:#2D2A32;--muted:#6E6878;--line:#F0E4D7;--teal:#14A38B;--tealsoft:#E2F6F1;--tealon:#0E7A68;--coral:#F0654A;--coralsoft:#FDE8E3;--sun:#FFF1CF;--green:#1E9E6A;--amber:#B7791F}
+ html.dark{--bg:#15171C;--card:#22262E;--text:#ECEAF0;--muted:#A7A2B0;--line:#2E333C;--teal:#22B89C;--tealsoft:#183A35;--tealon:#8BE8D5;--coral:#FF7A5E;--coralsoft:#3A221E;--sun:#3A3220;--green:#4CD39A;--amber:#F2B84B}
+ body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Roboto,sans-serif}
+ main{max-width:760px;margin:0 auto;padding:12px 14px 40px}
+ .card{background:var(--card);border-radius:20px;padding:14px 16px;margin:10px 0;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+ .muted{color:var(--muted);font-size:13px} .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+ .chip{border:0;border-radius:999px;padding:8px 14px;background:var(--tealsoft);color:var(--tealon);font-weight:600;font-size:14px}
+ .chip.on{background:var(--teal);color:#fff}
+ .dev{display:inline-block;border-radius:999px;padding:2px 9px;font-size:12px;background:var(--sun);margin-right:6px}
+ .line{padding:7px 0;border-top:1px solid var(--line);font-size:14px} .line:first-child{border-top:0}
+ .t{color:var(--muted);font-size:12px;margin-right:6px;font-variant-numeric:tabular-nums}
+ .run{cursor:pointer} .run b{font-size:15px}
+ .err{color:var(--coral)} .ok{color:var(--green)}
+ .entry{border-top:1px solid var(--line);padding:9px 0} .entry:first-child{border-top:0}
+ .entry img{display:block;max-width:180px;border-radius:12px;margin-top:6px;border:1px solid var(--line)}
+ .kind{font-size:11px;text-transform:uppercase;letter-spacing:.04em;border-radius:6px;padding:1px 6px;background:var(--tealsoft);color:var(--tealon);margin-right:6px}
+ .kind.issue,.kind.stop{background:var(--coralsoft);color:var(--coral)} .kind.summary{background:var(--sun);color:var(--amber)}
+ pre{white-space:pre-wrap;word-break:break-word;margin:4px 0 0;font:13px/1.4 ui-monospace,monospace;color:var(--muted)}
+ #big{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:9}
+ #big img{max-width:96vw;max-height:92vh;border-radius:12px}
+ .empty{text-align:center;padding:30px 10px;color:var(--muted)}
+</style></head><body><main>
+<div id="who" class="muted"></div>
+<div id="activity"></div>
+<div id="runs"></div>
+<div id="big" onclick="this.style.display='none'"><img id="bigimg"></div>
+</main>
+<script>
+const P = new URLSearchParams(location.hash.slice(1));
+const KEY = P.get("k") || "";
+const TAB = P.get("tab") || "activity";
+const theme = P.get("theme") || "system";
+if (theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = t => { const d = new Date(t); const now = new Date();
+  const same = d.toDateString() === now.toDateString();
+  return (same ? "" : d.toLocaleDateString([], {month:"short", day:"numeric"}) + " ") + d.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"}); };
+async function api(path) {
+  const r = await fetch(path, {headers: {"X-Key": KEY}});
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+const imgCache = {};
+async function imgUrl(folder, name) {
+  const k = folder + "/" + name;
+  if (!imgCache[k]) imgCache[k] = fetch("/api/sync/img/" + encodeURIComponent(folder) + "/" + encodeURIComponent(name), {headers: {"X-Key": KEY}})
+    .then(r => r.ok ? r.blob() : null).then(b => b ? URL.createObjectURL(b) : "");
+  return imgCache[k];
+}
+async function status() {
+  try { const s = await api("/api/sync/status");
+    $("who").innerHTML = "Account <b>" + esc(s.name) + "</b> · " + (s.online ? "🟢 running on <b>" + esc(s.device) + "</b>" : "⚪ no phone running it now");
+  } catch (e) { $("who").textContent = "Can't reach the server (" + e.message + ")"; }
+}
+
+let devFilter = "all";
+async function loadActivity() {
+  const j = await api("/api/sync/activity?limit=600");
+  const devs = [...new Set(j.lines.map(l => l.device))];
+  let h = "";
+  if (devs.length > 1) h += '<div class="row" style="margin:8px 0">' + ["all", ...devs].map(d =>
+    `<button class="chip ${d === devFilter ? "on" : ""}" onclick='devFilter=${JSON.stringify(d)};loadActivity()'>${d === "all" ? "All phones" : esc(d)}</button>`).join("") + "</div>";
+  const rows = j.lines.filter(l => devFilter === "all" || l.device === devFilter);
+  h += '<div class="card">' + (rows.length ? rows.map(l =>
+    `<div class="line"><span class="t">${fmt(l.t)}</span>${devs.length > 1 ? '<span class="dev">' + esc(l.device) + "</span>" : ""}${esc(l.text)}</div>`).join("")
+    : '<div class="empty">No activity yet. It appears here from every phone signed in to this account.</div>') + "</div>";
+  $("activity").innerHTML = h;
+}
+
+let openRun = null, filter = "all";
+async function loadRuns() {
+  if (openRun) return showRun(openRun);
+  const j = await api("/api/sync/runs");
+  $("runs").innerHTML = j.runs.length ? j.runs.map(r => `
+    <div class="card run" onclick='showRun(${JSON.stringify(r.folder)})'>
+      <div class="row"><b>${esc(r.name || "Run " + r.id)}</b></div>
+      <div class="muted"><span class="dev">${esc(r.device)}</span>${fmt(r.started)} · ${r.actions || 0} actions · ${r.screens || 0} screenshots
+       ${r.errors ? ' · <span class="err">' + r.errors + " problems</span>" : ""}${r.stopped ? ' · <span class="err">stopped</span>' : ""}</div>
+      ${r.summary ? '<pre>' + esc(String(r.summary).slice(0, 300)) + "</pre>" : ""}
+    </div>`).join("") : '<div class="card empty">No run logs yet. Runs from every phone on this account appear here.</div>';
+}
+async function showRun(folder) {
+  openRun = folder;
+  const j = await api("/api/sync/run/" + encodeURIComponent(folder));
+  const es = j.entries.filter(e => filter === "all" || (filter === "errors" ? (e.error || e.kind === "issue") :
+    filter === "screens" ? !!e.img : e.kind === filter));
+  const chips = [["all","All"],["action","Actions"],["errors","Problems"],["screens","Screenshots"],["summary","Summary"]];
+  $("runs").innerHTML = `<div class="row" style="margin:6px 0"><button class="chip" onclick="openRun=null;loadRuns()">← All runs</button>
+    ${chips.map(([k,t]) => `<button class="chip ${k === filter ? "on" : ""}" onclick='filter=${JSON.stringify(k)};showRun(openRun)'>${t}</button>`).join("")}</div>
+    <div class="card"><b>${esc(j.meta.name || "Run " + j.meta.id)}</b><div class="muted"><span class="dev">${esc(j.meta.device)}</span>${fmt(j.meta.started)}</div></div>
+    <div class="card">${es.length ? es.map(e => `<div class="entry">
+      <span class="kind ${esc(e.kind)}">${esc(e.kind)}</span><b>${esc(e.tool)}</b> <span class="t">${fmt(e.t)}${e.ms ? " · " + e.ms + " ms" : ""}</span>
+      ${e.error ? '<span class="err"> error</span>' : ""}
+      ${e.args && Object.keys(e.args).length ? "<pre>" + esc(JSON.stringify(e.args)) + "</pre>" : ""}
+      ${e.text ? "<pre>" + esc(String(e.text).slice(0, 600)) + "</pre>" : ""}
+      ${e.img ? `<img data-f="${esc(folder)}" data-n="${esc(e.img.split("/").pop())}" alt="screenshot">` : ""}
+    </div>`).join("") : '<div class="empty">Nothing here.</div>'}</div>`;
+  document.querySelectorAll("img[data-f]").forEach(async im => {
+    im.src = await imgUrl(im.dataset.f, im.dataset.n);
+    im.onclick = () => { $("bigimg").src = im.src; $("big").style.display = "flex"; };
+  });
+}
+async function tick() {
+  status();
+  try { if (TAB === "activity") await loadActivity(); else if (!openRun) await loadRuns(); }
+  catch (e) { (TAB === "activity" ? $("activity") : $("runs")).innerHTML = '<div class="card empty">Can\\'t load: ' + esc(e.message) + "</div>"; }
+}
+if (TAB === "runs") loadRuns();
+tick(); setInterval(tick, 10000);
+</script></body></html>"""
+
+
+async def view_page(_request: web.Request):
+    return web.Response(text=VIEW_HTML, content_type="text/html",
+                        headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
 async def not_found(_request: web.Request):
     return web.Response(status=404, text="Not found")
 
@@ -423,6 +730,15 @@ def main():
     app.router.add_post("/api/password", api_password)
     app.router.add_post("/api/users/{key}/reset", api_reset)
     app.router.add_delete("/api/users/{key}", api_delete)
+    app.router.add_post("/api/sync/activity", sync_activity_post)
+    app.router.add_get("/api/sync/activity", sync_activity_get)
+    app.router.add_post("/api/sync/run", sync_run_post)
+    app.router.add_put("/api/sync/img/{device}/{run}/{img}", sync_img_put)
+    app.router.add_get("/api/sync/runs", sync_runs_get)
+    app.router.add_get("/api/sync/run/{folder}", sync_run_get)
+    app.router.add_get("/api/sync/img/{folder}/{img}", sync_img_get)
+    app.router.add_get("/api/sync/status", sync_status)
+    app.router.add_get("/view", view_page)
     app.router.add_route("*", "/{key}/mcp", mcp)
     app.router.add_route("*", "/{key}/mcp/", mcp)
     app.router.add_route("*", "/{tail:.*}", not_found)

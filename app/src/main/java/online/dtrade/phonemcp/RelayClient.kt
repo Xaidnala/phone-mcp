@@ -14,7 +14,13 @@ import java.util.concurrent.TimeUnit
  * Keeps a WebSocket open to the owner's relay server (e.g. https://phone.d-trade.online).
  * The relay forwards Claude's MCP requests here; answers go back the same way.
  */
-class RelayClient(private val serverUrl: String, private val key: String) {
+class RelayClient(
+    private val serverUrl: String,
+    private val key: String,
+    private val device: String,
+    takeOver: Boolean = false,
+) {
+    @Volatile private var takeOverNext = takeOver
 
     @Volatile var connected = false
         private set
@@ -40,7 +46,10 @@ class RelayClient(private val serverUrl: String, private val key: String) {
         val base = serverUrl.trimEnd('/')
             .replaceFirst("https://", "wss://")
             .replaceFirst("http://", "ws://")
-        return "$base/phone?key=" + URLEncoder.encode(key, "UTF-8")
+        val take = if (takeOverNext) "&takeover=1" else ""
+        takeOverNext = false
+        return "$base/phone?key=" + URLEncoder.encode(key, "UTF-8") +
+            "&device=" + URLEncoder.encode(device, "UTF-8") + take
     }
 
     private fun setStatus(s: String, isConnected: Boolean) {
@@ -95,6 +104,21 @@ class RelayClient(private val serverUrl: String, private val key: String) {
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (ws === webSocket) {
+                    if (reason.startsWith("taken over")) {
+                        wanted = false
+                        ws = null
+                        val by = reason.removePrefix("taken over by ").ifBlank { "another phone" }
+                        ActivityLog.add("$by took over this account — stopped here")
+                        setStatus("$by took over this account. Tap Start to take it back.", false)
+                        return
+                    }
+                    if (reason.startsWith("in use")) {
+                        val on = reason.removePrefix("in use by ").ifBlank { "another phone" }
+                        ActivityLog.add("This account is running on $on — waiting")
+                        setStatus("this account is running on $on — waiting (Start again and choose Take over to move it here)", false)
+                        reconnector.schedule({ if (wanted) connect() }, 60, TimeUnit.SECONDS)
+                        return
+                    }
                     if (reason.contains("replaced")) {
                         // The same key connected from somewhere else (another phone, or this
                         // phone again after a quick restart). Wait, then try once more; give up

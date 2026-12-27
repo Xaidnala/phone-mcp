@@ -44,10 +44,12 @@ class LoginActivity : Activity() {
     private fun dp(v: Int) = Ui.dp(this, v)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.init(this)
         super.onCreate(savedInstanceState)
         // Keep the login page and what is behind it out of screenshots and the recents preview.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         Auth.ensureAdmin(this)
+        Auth.init(this)
         Ui.lightBars(this)
 
         val col = LinearLayout(this).apply {
@@ -121,8 +123,8 @@ class LoginActivity : Activity() {
         col.addView(card)
 
         col.addView(TextView(this).apply {
-            text = "🔒 Locks itself after ${Auth.AUTO_LOCK_MS / 60000} minutes away. " +
-                "The floating Stop button keeps working while the app is locked."
+            text = "🔒 You stay signed in until you log out. " +
+                "The floating Stop button works even when you're signed out."
             textSize = 13f
             gravity = Gravity.CENTER
             setTextColor(Ui.MUTED)

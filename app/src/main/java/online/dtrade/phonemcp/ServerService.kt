@@ -62,6 +62,11 @@ object AppSettings {
             .putString("relay_key", "").remove("locked_user").apply()
     }
 
+    /** This phone's name as shown to other phones on the same account. */
+    fun deviceName(ctx: Context): String = prefs(ctx).getString("device_name", null)?.takeIf { it.isNotBlank() }
+        ?: (android.os.Build.MODEL ?: "Phone").trim()
+    fun setDeviceName(ctx: Context, name: String) { prefs(ctx).edit().putString("device_name", name.trim().take(40)).apply() }
+
     fun floatingButton(ctx: Context) = prefs(ctx).getBoolean("floating_button", true)
     fun setFloatingButton(ctx: Context, on: Boolean) {
         prefs(ctx).edit().putBoolean("floating_button", on).apply()
@@ -77,6 +82,7 @@ class ServerService : Service() {
 
     companion object {
         const val PORT = 8765
+        const val EXTRA_TAKEOVER = "takeover"
         private const val CHANNEL = "server"
 
         @Volatile var running = false
@@ -96,8 +102,8 @@ class ServerService : Service() {
         fun isOnline(): Boolean = relay?.connected == true || tunnel?.publicUrl != null
         fun statusText(): String = relay?.status ?: tunnel?.status ?: "starting"
 
-        fun start(ctx: Context) {
-            ctx.startForegroundService(Intent(ctx, ServerService::class.java))
+        fun start(ctx: Context, takeOver: Boolean = false) {
+            ctx.startForegroundService(Intent(ctx, ServerService::class.java).putExtra(EXTRA_TAKEOVER, takeOver))
         }
 
         /** Restarts a running server so it picks up a new account/key. */
@@ -127,13 +133,15 @@ class ServerService : Service() {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "phonemcp:server").apply { acquire() }
             if (AppSettings.relayMode(this)) {
                 ActivityLog.add("Mode: my server (${AppSettings.relayUrl(this)})")
-                relay = RelayClient(AppSettings.relayUrl(this), AppSettings.activeKey(this)).also { r ->
+                val takeOver = intent?.getBooleanExtra(EXTRA_TAKEOVER, false) == true
+                relay = RelayClient(AppSettings.relayUrl(this), AppSettings.activeKey(this), AppSettings.deviceName(this), takeOver).also { r ->
                     r.onChange = {
                         updateNotification(if (r.connected) "Online — Claude can connect" else r.status)
                         onChange?.invoke()
                     }
                     r.start()
                 }
+                Sync.start(this)
                 onChange?.invoke()
                 return START_STICKY
             }
@@ -163,6 +171,7 @@ class ServerService : Service() {
         tunnel?.stop()
         tunnel = null
         relay?.stop()
+        Sync.stop()
         relay = null
         server?.stop()
         server = null

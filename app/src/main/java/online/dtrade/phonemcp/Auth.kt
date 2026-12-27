@@ -14,15 +14,17 @@ import javax.crypto.spec.PBEKeySpec
 /**
  * App login. Users live in private SharedPreferences with salted PBKDF2 password hashes.
  * On first start an "admin" user is created with the password 1234.
- * The session is kept in memory only: it ends when the app process ends,
- * after [AUTO_LOCK_MS] away from the app, or on Log out.
+ * The session is saved on the phone, so it lasts until Log out (also across app restarts).
+ * An optional auto-lock (Settings) asks for the password again after some minutes away.
  */
 object Auth {
     const val DEFAULT_USER = "admin"
     private const val DEFAULT_PASSWORD = "1234"
     private const val PREFS = "auth"
     private const val ITERATIONS = 20_000
-    const val AUTO_LOCK_MS = 5 * 60 * 1000L
+    /** Auto-lock time chosen in Settings; 0 = never lock (stay signed in until Log out). */
+    @Volatile var autoLockMs = 0L
+        private set
     private const val MAX_FAILS = 5
     private const val LOCKOUT_MS = 60 * 1000L
     private const val HISTORY_MAX = 30
@@ -35,6 +37,32 @@ object Auth {
     @Volatile private var lastActive = 0L
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    @Volatile private var appCtx: Context? = null
+
+    /** Restores a saved session (call early in every screen). */
+    fun init(ctx: Context) {
+        if (appCtx != null) return
+        appCtx = ctx.applicationContext
+        val p = prefs(ctx)
+        autoLockMs = p.getLong("auto_lock_ms", 0L)
+        val u = p.getString("session_user", null)
+        if (u != null && user == null) {
+            user = u
+            role = p.getString("session_role", "admin") ?: "admin"
+            lastActive = p.getLong("session_active", System.currentTimeMillis())
+        }
+    }
+
+    fun setAutoLock(ctx: Context, ms: Long) {
+        autoLockMs = ms
+        prefs(ctx).edit().putLong("auto_lock_ms", ms).apply()
+    }
+
+    private fun saveSession() {
+        val c = appCtx ?: return
+        prefs(c).edit().putString("session_user", user).putString("session_role", role)
+            .putLong("session_active", lastActive).apply()
+    }
 
     private fun users(ctx: Context): JSONObject =
         try { JSONObject(prefs(ctx).getString("users", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
@@ -92,6 +120,8 @@ object Auth {
             user = key
             role = rec?.optString("role", "admin") ?: "admin"
             lastActive = System.currentTimeMillis()
+            appCtx = ctx.applicationContext
+            saveSession()
             return Result.Ok
         }
         val fails = p.getInt("fails", 0) + 1
@@ -128,6 +158,8 @@ object Auth {
         user = name
         role = "server"
         lastActive = System.currentTimeMillis()
+        appCtx = ctx.applicationContext
+        saveSession()
     }
 
     fun changePassword(ctx: Context, old: String, new: String): String? {
@@ -142,16 +174,24 @@ object Auth {
         return null
     }
 
-    fun logout() { user = null }
+    fun logout() {
+        user = null
+        appCtx?.let { prefs(it).edit().remove("session_user").remove("session_role").apply() }
+    }
 
-    /** True while signed in and not idle for longer than the auto-lock time. */
+    /** True while signed in (and, if auto-lock is on, not away for longer than that). */
     fun isUnlocked(): Boolean {
         if (user == null) return false
-        if (System.currentTimeMillis() - lastActive > AUTO_LOCK_MS) { user = null; return false }
+        if (autoLockMs > 0 && System.currentTimeMillis() - lastActive > autoLockMs) { logout(); return false }
         return true
     }
 
-    fun touch() { if (user != null) lastActive = System.currentTimeMillis() }
+    private var savedAt = 0L
+    fun touch() {
+        if (user == null) return
+        lastActive = System.currentTimeMillis()
+        if (autoLockMs > 0 && lastActive - savedAt > 15_000) { savedAt = lastActive; saveSession() }
+    }
 
     private fun addHistory(ctx: Context, name: String, ok: Boolean) {
         val arr = history(ctx)
@@ -168,8 +208,10 @@ object Auth {
 /** An activity that needs the owner to be signed in. It shows the login page when locked. */
 abstract class SecureActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        Ui.init(this)
         super.onCreate(savedInstanceState)
         Auth.ensureAdmin(this)
+        Auth.init(this)
     }
 
     override fun onResume() {

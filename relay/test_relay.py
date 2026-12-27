@@ -70,6 +70,40 @@ async def main():
             rows = (await r.json())["users"]
             assert {u["name"] for u in rows if u["online"]} == {"admin", "Ali"}, rows
 
+        # a second phone on the same account is refused unless it takes over
+        async with s.ws_connect(f"{BASE}/phone?key={ali}&device=Phone2") as ws2:
+            m = await ws2.receive()
+            assert m.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.CLOSED) and "in use" in (m.extra or ""), m
+
+        # shared logs
+        hk = {"X-Key": ali}
+        async with s.post(f"{BASE}/api/sync/activity", json={"device": "Phone 1", "lines": [{"t": 1, "text": "hello"}]}, headers=hk) as r:
+            assert r.status == 200, await r.text()
+        async with s.get(f"{BASE}/api/sync/activity", headers=hk) as r:
+            assert (await r.json())["lines"][0]["text"] == "hello"
+        async with s.get(f"{BASE}/api/sync/activity", headers={"X-Key": ADMIN}) as r:
+            assert (await r.json())["lines"] == []  # other account sees nothing
+        run = {"device": "Phone 1", "id": "20261227-100000", "meta": {"name": "Test", "started": 5, "actions": 1},
+               "entries": [{"n": 1, "kind": "action", "tool": "tap", "img": "img/0001.jpg"}]}
+        async with s.post(f"{BASE}/api/sync/run", json=run, headers=hk) as r:
+            assert r.status == 200 and (await r.json())["have_imgs"] == []
+        async with s.put(f"{BASE}/api/sync/img/Phone_1/20261227-100000/0001.jpg", data=b"\xff\xd8jpeg", headers=hk) as r:
+            assert r.status == 200, await r.text()
+        async with s.get(f"{BASE}/api/sync/runs", headers=hk) as r:
+            runs = (await r.json())["runs"]
+            assert runs[0]["name"] == "Test" and runs[0]["folder"] == "Phone_1__20261227-100000", runs
+        async with s.get(f"{BASE}/api/sync/run/Phone_1__20261227-100000", headers=hk) as r:
+            assert (await r.json())["entries"][0]["tool"] == "tap"
+        async with s.get(f"{BASE}/api/sync/img/Phone_1__20261227-100000/0001.jpg", headers=hk) as r:
+            assert r.status == 200 and await r.read() == b"\xff\xd8jpeg"
+        async with s.get(f"{BASE}/api/sync/status", headers=hk) as r:
+            st = await r.json()
+            assert st["online"] and st["name"] == "Ali", st
+        async with s.get(f"{BASE}/api/sync/runs", headers={"X-Key": "nope"}) as r:
+            assert r.status == 401
+        async with s.get(f"{BASE}/view") as r:
+            assert r.status == 200 and "Phone MCP" in await r.text()
+
         async with s.delete(f"{BASE}/api/users/{ali}", headers=h) as r:
             assert r.status == 200, r.status
         async with s.post(f"{BASE}/{ali}/mcp", json={"jsonrpc": "2.0", "id": 4, "method": "x"}) as r:

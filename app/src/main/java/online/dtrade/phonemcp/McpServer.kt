@@ -176,19 +176,24 @@ object BuildConfigInfo {
 
 /** Small in-memory log shown in the app. */
 object ActivityLog {
-    private val lines = ArrayDeque<String>()
+    data class Line(val t: Long, val text: String)
+    private val lines = ArrayDeque<Line>()
     var listener: (() -> Unit)? = null
+    private val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
 
     @Synchronized
     fun add(line: String) {
-        val t = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
-        lines.addFirst("$t  $line")
-        while (lines.size > 60) lines.removeLast()
+        lines.addFirst(Line(System.currentTimeMillis(), line))
+        while (lines.size > 300) lines.removeLast()
         listener?.invoke()
     }
 
     @Synchronized
-    fun text(): String = lines.joinToString("\n")
+    fun text(max: Int = 60): String = lines.take(max).joinToString("\n") { "${fmt.format(java.util.Date(it.t))}  ${it.text}" }
+
+    /** Lines newer than [t], oldest first (for uploading to the relay). */
+    @Synchronized
+    fun since(t: Long): List<Line> = lines.filter { it.t > t }.reversed()
 }
 
 object Tools {

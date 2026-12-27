@@ -20,21 +20,66 @@ import android.widget.TextView
  * teal for actions, coral for stop/danger, sunny yellow accents.
  */
 object Ui {
-    val BG = Color.parseColor("#FFF7EE")
-    val BG_ALT = Color.parseColor("#FBEFE2")
-    val CARD = Color.WHITE
-    val TEXT = Color.parseColor("#2D2A32")
-    val MUTED = Color.parseColor("#6E6878")
-    val HINT = Color.parseColor("#A9A2B0")
-    val TEAL = Color.parseColor("#14A38B")
-    val TEAL_SOFT = Color.parseColor("#E2F6F1")
-    val CORAL = Color.parseColor("#F0654A")
-    val CORAL_SOFT = Color.parseColor("#FDE8E3")
-    val SUN = Color.parseColor("#FFC145")
-    val SUN_SOFT = Color.parseColor("#FFF1CF")
-    val GREEN = Color.parseColor("#1E9E6A")
-    val BLUE = Color.parseColor("#3B6FE0")
-    val LINE = Color.parseColor("#F0E4D7")
+    var BG = 0; private set
+    var BG_ALT = 0; private set
+    var CARD = 0; private set
+    var TEXT = 0; private set
+    var MUTED = 0; private set
+    var HINT = 0; private set
+    var TEAL = 0; private set
+    var TEAL_SOFT = 0; private set
+    var TEAL_ON_SOFT = 0; private set
+    var CORAL = 0; private set
+    var CORAL_SOFT = 0; private set
+    var SUN = 0; private set
+    var SUN_SOFT = 0; private set
+    var GREEN = 0; private set
+    var BLUE = 0; private set
+    var LINE = 0; private set
+    var INPUT = 0; private set
+    var AMBER = 0; private set
+    var LINK = 0; private set
+    var dark = false; private set
+
+    private fun c(s: String) = Color.parseColor(s)
+
+    init { apply(false) }
+
+    private fun apply(d: Boolean) {
+        dark = d
+        if (!d) {
+            BG = c("#FFF7EE"); BG_ALT = c("#FBEFE2"); CARD = Color.WHITE; TEXT = c("#2D2A32"); MUTED = c("#6E6878")
+            HINT = c("#A9A2B0"); TEAL = c("#14A38B"); TEAL_SOFT = c("#E2F6F1"); TEAL_ON_SOFT = c("#0E7A68")
+            CORAL = c("#F0654A"); CORAL_SOFT = c("#FDE8E3"); SUN = c("#FFC145"); SUN_SOFT = c("#FFF1CF")
+            GREEN = c("#1E9E6A"); BLUE = c("#3B6FE0"); LINE = c("#F0E4D7"); INPUT = c("#FFFBF6")
+            AMBER = c("#B7791F"); LINK = c("#127F8C")
+        } else {
+            BG = c("#15171C"); BG_ALT = c("#1C1F26"); CARD = c("#22262E"); TEXT = c("#ECEAF0"); MUTED = c("#A7A2B0")
+            HINT = c("#6F6A78"); TEAL = c("#22B89C"); TEAL_SOFT = c("#183A35"); TEAL_ON_SOFT = c("#8BE8D5")
+            CORAL = c("#FF7A5E"); CORAL_SOFT = c("#3A221E"); SUN = c("#FFC145"); SUN_SOFT = c("#3A3220")
+            GREEN = c("#4CD39A"); BLUE = c("#86A8FF"); LINE = c("#2E333C"); INPUT = c("#1A1D23")
+            AMBER = c("#F2B84B"); LINK = c("#6FD3E0")
+        }
+    }
+
+    /** "system", "light" or "dark" (Settings). */
+    fun themeChoice(ctx: Context): String =
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).getString("theme", "system") ?: "system"
+
+    fun setThemeChoice(ctx: Context, v: String) {
+        ctx.getSharedPreferences("ui", Context.MODE_PRIVATE).edit().putString("theme", v).apply()
+    }
+
+    /** Picks light or dark colors; on an Activity also sets the matching system theme (dialogs, menus). Call before super.onCreate. */
+    fun init(ctx: Context) {
+        val night = (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val d = when (themeChoice(ctx)) { "dark" -> true; "light" -> false; else -> night }
+        apply(d)
+        if (ctx is Activity) ctx.setTheme(
+            if (d) android.R.style.Theme_DeviceDefault_NoActionBar else android.R.style.Theme_DeviceDefault_Light_NoActionBar
+        )
+    }
 
     const val PRIMARY = "primary"
     const val DANGER = "danger"
@@ -44,19 +89,19 @@ object Ui {
     fun color(hex: String): Int = when (hex.uppercase()) {
         "#FFFFFF" -> TEXT
         "#AAB4BE", "#7F8A94" -> MUTED
-        "#D0D6DC" -> Color.parseColor("#4A4552")
+        "#D0D6DC" -> if (dark) c("#C9C5D1") else c("#4A4552")
         "#101418" -> BG
         "#141A20" -> BG_ALT
         "#1B232B" -> CARD
         "#26313B" -> LINE
         "#9FD5A8", "#00B894" -> GREEN
         "#FF9F7F", "#E17055", "#FF7675" -> CORAL
-        "#FDCB6E", "#F5C26B" -> Color.parseColor("#B7791F")
+        "#FDCB6E", "#F5C26B" -> AMBER
         "#74B9FF", "#0984E3" -> BLUE
-        "#A29BFE" -> Color.parseColor("#7B61FF")
-        "#E67E22" -> Color.parseColor("#D9731A")
-        "#7FDBFF" -> Color.parseColor("#127F8C")
-        else -> Color.parseColor(hex)
+        "#A29BFE" -> if (dark) c("#A99BFF") else c("#7B61FF")
+        "#E67E22" -> if (dark) c("#F39C4A") else c("#D9731A")
+        "#7FDBFF" -> LINK
+        else -> c(hex)
     }
 
     fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
@@ -81,7 +126,7 @@ object Ui {
         val (fill, text) = when (b.tag) {
             PRIMARY -> TEAL to Color.WHITE
             DANGER -> CORAL to Color.WHITE
-            else -> TEAL_SOFT to Color.parseColor("#0E7A68")
+            else -> TEAL_SOFT to TEAL_ON_SOFT
         }
         b.isAllCaps = false
         b.setTextColor(text)
@@ -99,7 +144,7 @@ object Ui {
         val ctx = e.context
         e.setTextColor(TEXT)
         e.setHintTextColor(HINT)
-        e.background = rounded(Color.parseColor("#FFFBF6"), 14, ctx, LINE)
+        e.background = rounded(INPUT, 14, ctx, LINE)
         e.setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12))
         val lp = e.layoutParams as? ViewGroup.MarginLayoutParams
         if (lp != null) { lp.setMargins(0, dp(ctx, 4), 0, dp(ctx, 6)); e.layoutParams = lp }
@@ -114,12 +159,12 @@ object Ui {
         }
     }
 
-    /** Light status/navigation bars with dark icons, to match the cream background. */
-    fun lightBars(a: Activity) {
+    /** Status/navigation bars that match the background (dark icons on light, light icons on dark). */
+    fun lightBars(a: Activity, navColor: Int = BG) {
         a.window.statusBarColor = BG
-        a.window.navigationBarColor = BG
+        a.window.navigationBarColor = navColor
         @Suppress("DEPRECATION")
-        a.window.decorView.systemUiVisibility =
+        a.window.decorView.systemUiVisibility = if (dark) 0 else
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
     }
 
