@@ -160,7 +160,7 @@ class MainActivity : SecureActivity() {
         }
         keyInput = EditText(this).apply {
             hint = "Admin key (RELAY_KEY on the server)"
-            setText(AppSettings.relayKey(this@MainActivity))
+            setText(AppSettings.relayKey(this@MainActivity).also { shownKey = it })
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
             setTextColor(Ui.TEXT); setHintTextColor(Ui.HINT)
             setSingleLine()
@@ -255,6 +255,7 @@ class MainActivity : SecureActivity() {
     private lateinit var keyInput: EditText
     private lateinit var lockedView: TextView
     private lateinit var heroView: LinearLayout
+    private var shownKey: String? = null
     private lateinit var saveRelayBtn: Button
     private lateinit var newKeyBtn: Button
 
@@ -263,6 +264,11 @@ class MainActivity : SecureActivity() {
         val isServerUser = serverUser.isNotEmpty()
         urlInput.isEnabled = !isServerUser
         keyInput.visibility = if (isServerUser) View.GONE else View.VISIBLE
+        val savedKey = AppSettings.relayKey(this)
+        if (!keyInput.hasFocus() && keyInput.text.toString() != savedKey && savedKey != shownKey) {
+            keyInput.setText(savedKey)
+        }
+        shownKey = savedKey
         saveRelayBtn.visibility = if (isServerUser) View.GONE else View.VISIBLE
         newKeyBtn.visibility = if (isServerUser) View.GONE else View.VISIBLE
         lockedView.text = if (isServerUser) "🔒 Using $serverUser's key from the server. It can't be changed here — " +

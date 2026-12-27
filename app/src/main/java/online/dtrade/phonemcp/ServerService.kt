@@ -31,7 +31,7 @@ object AppSettings {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun relayUrl(ctx: Context): String = prefs(ctx).getString("relay_url", "") ?: ""
-    fun relayKey(ctx: Context): String = prefs(ctx).getString("relay_key", "") ?: ""
+    fun relayKey(ctx: Context): String { migrate(ctx); return prefs(ctx).getString("relay_key", "") ?: "" }
     fun setRelay(ctx: Context, url: String, key: String) {
         prefs(ctx).edit().putString("relay_url", url.trim()).putString("relay_key", key.trim()).apply()
     }
